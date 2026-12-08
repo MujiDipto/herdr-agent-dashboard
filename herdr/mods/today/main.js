@@ -630,7 +630,7 @@ export default class Today extends View {
       .when(decisionCards.length > 0, (el) => el.child(h_flex().items_stretch().gap(12)
         .children(decisionCards.slice(0, 3).map((c) => this.decision(t, c, details[c.ticket].decision)))))
       .when(view.cards.length > 0, (el) => el.child(this.timeline(t, view.cards)))
-      .when(view.cards.length === 0, (el) => el.child(div().text_size(13).text_color(t.dim).child("Start a ticket with duo <ID> in any terminal.")));
+      .when(view.cards.length === 0, (el) => el.child(div().text_size(13).text_color(t.dim).child("Start one from Tickets, or type duo <ID> in the terminal below.")));
   }
 
   // ---------- Ticket cockpit ----------
