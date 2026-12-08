@@ -66,6 +66,7 @@ function statusWord(status) {
 
 function agoText(at) {
   const m = Math.max(0, Math.floor((Date.now() - Date.parse(at)) / 60000));
+  if (m < 1) return "now";
   if (m < 60) return `${m}m ago`;
   if (m < 1440) return `${Math.floor(m / 60)}h ago`;
   return `${Math.floor(m / 1440)}d ago`;
@@ -131,7 +132,8 @@ export default class Today extends View {
       }
     });
     // "today.home" (palette, keys.json or herdr-app do) opens Home.
-    if (this.part === "top") cx.spawn(async (cx) => {
+    // Both copies listen: Herdr may deliver "today.<command>" to either one.
+    cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
         if (c === "home") goHome();
@@ -252,6 +254,7 @@ export default class Today extends View {
     cx.spawn(async (cx) => {
       const r = await exec(`${home()}/.local/bin/duo`, [id], { timeout: 180000 }).catch((e) => ({ code: 1, stderr: String(e) }));
       delete this.starting[id];
+      setShared("duo.page", "home");
       if (r.code !== 0) notify({ title: `${id}: couldn't start`, body: (r.stderr || r.stdout || "duo failed").slice(-300), level: "error" });
       await this.loadLinear(cx);
     });
@@ -295,7 +298,10 @@ export default class Today extends View {
     run("layout.resize", { id: "today", px });
   }
 
+  // Opening a ticket from the dashboard also puts Home back on its normal page, so the board
+  // only shows when you click Tickets.
   open(card) {
+    setShared("duo.page", "home");
     run("space.select", { id: card.spaceId });
   }
 
@@ -546,7 +552,7 @@ export default class Today extends View {
           .when(action === "Start", (el) => el.bg(t.foreground).text_color(t.canvas))
           .when(action !== "Start", (el) => el.border_1().border_color(t.input).text_color(t.foreground))
           .when(!busy, (el) => el.cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => {
-            if (x.spaceId) run("space.select", { id: x.spaceId });
+            if (x.spaceId) { setShared("duo.page", "home"); run("space.select", { id: x.spaceId }); }
             else this.askToStart(x.id, cx);
           }))
           .child(action))));
@@ -749,12 +755,6 @@ export default class Today extends View {
     const root = div().id("today").relative().size_full().overflow_hidden().bg(t.canvas)
       .on_size_change((size, cx) => { if (Math.abs(size.width - this.width) > 8) { this.width = size.width; cx.notify(); } });
 
-    const homeId = homeSpaceOf(spaces())?.id;
-    if (active?.id === homeId && this.lastActive !== homeId && shared("duo.page") === "tickets") {
-      const asked = Number(shared("duo.page.at") ?? 0);
-      if (Date.now() - asked > 3000) setShared("duo.page", "home");
-    }
-    this.lastActive = active?.id ?? null;
     if (shape === "home" && shared("duo.page") === "tickets") {
       this.applyShape("tickets", "full");
       return root.child(this.board(t, view));

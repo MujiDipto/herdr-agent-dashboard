@@ -17,6 +17,8 @@ on your behalf, and can stop Claude. You only get pulled in for what's critical,
   status. Claude and ChatGPT run in the panes below.
 - **Tickets:** your Linear tickets as a board (Backlog, Todo, In Progress, In Review). Start asks
   for a second click, then moves the ticket to In Progress and opens Claude and ChatGPT on it.
+
+![Tickets board (demo data)](docs/screenshots/tickets-board.png)
 - **Sidebar:** Home, Tickets, and every ticket grouped *Needs you* / *In progress*, with the
   agents' icons and one line on what matters now. Plan usage for both agents at the bottom.
 - **Pane headers:** each agent's context meter.

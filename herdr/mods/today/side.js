@@ -22,7 +22,6 @@ export function goHome() {
 // Tickets: your Linear tickets, a page of its own in the same place as Home.
 export function goTickets() {
   setShared("duo.page", "tickets");
-  setShared("duo.page.at", Date.now());
   showHomeSpace();
 }
 
@@ -33,6 +32,7 @@ function showHomeSpace() {
 }
 
 function openSpace(spaceId) {
+  setShared("duo.page", "home");
   run("space.select", { id: spaceId });
 }
 
