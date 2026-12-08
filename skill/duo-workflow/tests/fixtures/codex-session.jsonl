@@ -1,0 +1,4 @@
+{"timestamp":"2026-12-08T10:01:00.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"GATE phase=3 name=plan ask=approve the plan"}]}}
+{"timestamp":"2026-12-08T10:01:10.000Z","type":"response_item","payload":{"type":"custom_tool_call","name":"exec","input":"cat plan.md"}}
+{"timestamp":"2026-12-08T10:01:30.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"DECISION: APPROVE (frontend only)"}]}}
+{"timestamp":"2026-12-08T10:01:31.000Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"system stuff"}]}}

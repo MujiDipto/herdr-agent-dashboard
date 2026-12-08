@@ -1,0 +1,5 @@
+{"type":"user","timestamp":"2026-12-08T10:00:00.100Z","message":{"role":"user","content":"Start ACME-1, please."}}
+{"type":"assistant","timestamp":"2026-12-08T10:00:05.000Z","message":{"role":"assistant","content":[{"type":"thinking","thinking":"secret"},{"type":"text","text":"Reading the ticket."},{"type":"tool_use","name":"Bash","input":{"command":"git status"}}]}}
+{"type":"user","timestamp":"2026-12-08T10:00:06.000Z","message":{"role":"user","content":[{"type":"tool_result","content":"clean"}]}}
+{"type":"user","timestamp":"2026-12-08T10:02:00.000Z","message":{"role":"user","content":"<hc from=\"t2 acme-1-checker\">APPROVE: /x/gate-3.md</hc>"}}
+{"type":"mode","timestamp":"2026-12-08T10:00:01.000Z"}

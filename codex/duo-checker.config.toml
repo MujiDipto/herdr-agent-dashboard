@@ -1,0 +1,46 @@
+# Codex profile for the duo-workflow ChatGPT checker. Select with: codex --profile duo-checker
+# Enforced by the macOS sandbox, not by the checker's instructions:
+#  - writes only under ~/.herdr (boards + scratch copies) and hc's state folder;
+#  - no reading of sign-ins/credentials;
+#  - no internet: only this Mac (local stack, read-only by instruction) and hc's socket.
+default_permissions = "duo-checker"
+
+[features]
+network_proxy = true
+
+[permissions.duo-checker.filesystem]
+":root" = "read"
+":minimal" = "read"
+"__HOME__/.herdr" = "write"
+"__HOME__/.local/state/herdr-core" = "write"
+":tmpdir" = "write"  # the per-user temp folder: macOS mktemp always uses it; holds only temp files
+"__HOME__/.ssh" = "deny"
+"__HOME__/.config/gh" = "deny"
+"__HOME__/.aws" = "deny"
+"__HOME__/.docker" = "deny"
+"__HOME__/.kube" = "deny"
+"__HOME__/.config/gcloud" = "deny"
+"__HOME__/.npmrc" = "deny"
+"__HOME__/.netrc" = "deny"
+"__HOME__/.git-credentials" = "deny"
+"__HOME__/.codex/auth.json" = "deny"
+"__HOME__/.claude/.credentials.json" = "deny"
+"__HOME__/Library/Keychains" = "deny"
+"__HOME__/.ssh/**" = "deny"
+"__HOME__/.config/gh/**" = "deny"
+
+[permissions.duo-checker.network]
+enabled = true
+
+[permissions.duo-checker.network.domains]
+"localhost" = "allow"
+"127.0.0.1" = "allow"
+"api.localhost.test" = "allow"
+
+[permissions.duo-checker.network.unix_sockets]
+"__HOME__/.local/state/herdr-core/default/default.sock" = "allow"
+
+# Tests create temp files: give the checker its own temp folder inside its writable area
+# (the system temp folder stays off limits).
+[shell_environment_policy.set]
+TMPDIR = "__HOME__/.herdr/tmp"

@@ -1,0 +1,120 @@
+# herdr-agent-dashboard
+
+A [Herdr](https://herdr.dev) setup for working tickets with two AI agents side by side:
+**Claude Code** does the work, and **ChatGPT (Codex CLI)** reviews it, approves routine decisions
+on your behalf, and can stop Claude. You only get pulled in for what's critical, and you always merge.
+
+![Home](docs/screenshots/home.png)
+
+## What you get
+
+- **Home:** everything waiting on you as decision cards (the question, ChatGPT's reason for
+  escalating, and the answers), plus a two-hour timeline per ticket: phases, gates (who approved
+  each), each agent's activity, and how long a ticket has been waiting on you. Your plain terminal
+  sits below.
+- **Ticket pages:** a cockpit per ticket: phase stepper (`Phase 4/8`), lines changed, commits,
+  tests, the ticket's "done means" checklist, the decisions ChatGPT made for you, and the Linear
+  status. Claude and ChatGPT run in the panes below.
+- **Tickets:** your Linear tickets as a board (Backlog, Todo, In Progress, In Review). Start asks
+  for a second click, then moves the ticket to In Progress and opens Claude and ChatGPT on it.
+- **Sidebar:** Home, Tickets, and every ticket grouped *Needs you* / *In progress*, with the
+  agents' icons and one line on what matters now. Plan usage for both agents at the bottom.
+- **Pane headers:** each agent's context meter.
+
+![Ticket page](docs/screenshots/ticket-page.png)
+
+## How a ticket flows
+
+`duo ACME-123` opens a Herdr space with Claude on the left and the ChatGPT reviewer on the right,
+plus a hidden ChatGPT "watch" and a relay that pings it after Claude's turns. The ticket goes
+through eight phases: Intake, Setup, Plan, Build, Verify, Review, Ship, Merge.
+
+- **Checkpoints:** ChatGPT reviews the plan, the build, the evidence and the final diff.
+- **Gates:** Claude asks ChatGPT instead of you. ChatGPT approves unless the gate touches one of
+  eight critical areas (product decisions, stored data or APIs, owner-gated paths, security or
+  privacy, infrastructure, dependencies, an unresolved disagreement, or scope beyond the plan).
+  Those come to you as an amber card and a notification.
+- **Stops:** the watch can halt Claude. Only you clear a stop.
+- **Merge:** always yours.
+
+ChatGPT runs in a Codex sandbox (`codex/duo-checker.config.toml`): no internet, no access to
+your sign-ins, and it can write only to `~/.herdr`. It decides; Claude does the work.
+
+See [`skill/duo-workflow/SKILL.md`](skill/duo-workflow/SKILL.md) for the workflow outline
+Claude follows. Adapt the parts marked *(your repo)*: how you verify, push and open PRs.
+
+## Requirements
+
+- macOS, [Herdr](https://herdr.dev) (the app and `hc`, herdr-core)
+- [Claude Code](https://claude.com/claude-code) and the [Codex CLI](https://github.com/openai/codex)
+- `jq`, `git`, `curl`, `node` (for the tests)
+- Optional: a Linear personal API key for the Tickets board
+
+## Install
+
+```sh
+git clone https://github.com/MujiDipto/herdr-agent-dashboard.git
+cd herdr-agent-dashboard
+./install.sh --dry-run   # see what goes where
+./install.sh             # never replaces existing files unless you add --force (then backs them up)
+```
+
+It installs:
+
+| From | To |
+|---|---|
+| `herdr/mods/today`, `herdr/mods/agent-header` | `~/.config/herdr-app/mods/` |
+| `herdr/layouts/today.json`, `herdr/themes/*` | `~/.config/herdr-app/layouts/`, `themes/` |
+| `herdr-core/templates/checker*.md` | `~/.config/herdr-core/templates/` (ChatGPT's instructions) |
+| `codex/duo-checker.config.toml` | `~/.codex/` (ChatGPT's sandbox; your home folder is filled in) |
+| `bin/duo` | `~/.local/bin/duo` |
+| `skill/duo-workflow` | `~/.claude/skills/duo-workflow` (workflow outline and scripts) |
+
+### After installing
+
+1. **Pick the layout:** Herdr's palette → *Switch to Today*.
+2. **Claude's usage meters (optional):** add the block in
+   [`docs/statusline-cache-snippet.sh`](docs/statusline-cache-snippet.sh) to your Claude Code status
+   line script. It caches the status line's input so the dashboard can show plan usage and context.
+3. **Linear (optional):** create a personal API key in Linear (Settings → Security & access) and
+   store it in the Keychain from a real terminal (it prompts without echoing):
+
+   ```sh
+   security add-generic-password -a "$USER" -s linear-api-key -w
+   ```
+
+   The key is only read by `skill/duo-workflow/scripts/linear.sh`, passed to curl on stdin,
+   and never printed or written to a file. The only thing it ever changes in Linear is moving a
+   ticket to In Progress when you start it.
+4. **Where your code lives:** `duo` looks for worktrees named `<repo>-<ticket-id>` under
+   `~/Developer/work` (set `DUO_WORK_ROOT` to change it). The dashboard reads the same folder for
+   lines changed and commits (`WORK` paths in `herdr/mods/today/main.js`).
+
+## Use
+
+```sh
+duo ACME-123          # start or resume a ticket
+duo ACME-123 verify   # jump to a phase
+```
+
+Or open **Tickets** in the sidebar and press **Start** (twice) on a card.
+
+## Tests
+
+```sh
+cd herdr/mods/today && node --test
+cd herdr/mods/agent-header && node --test
+for t in skill/duo-workflow/tests/*.test.sh; do bash "$t"; done
+```
+
+`sandbox-profile.test.sh` needs Codex and a running Herdr core; it proves the ChatGPT sandbox
+blocks the internet and sign-ins. `duo.test.sh` only does dry runs.
+
+## Themes
+
+`warm-dark` (default in the layout), `ayu-dark` and `neutral`. Change the `theme` field in
+`herdr/layouts/today.json`, or pick one in Herdr's theme picker.
+
+## License
+
+MIT

@@ -1,0 +1,167 @@
+#!/usr/bin/env bash
+# duo <TICKET-ID> [phase] [--dry-run]
+# Opens a Herdr space for a ticket worked with /duo-workflow:
+#   left: Claude; right: the ChatGPT checker (checkpoint reviews). The Today layout shows the board.
+#   hidden: the ChatGPT live watch and the relay that pings it after each Claude turn.
+# Rerunning it for the same ticket replaces the space and its agents (asks first if one is working).
+set -euo pipefail
+
+HC="$HOME/.local/bin/hc"
+APP="$HOME/.local/bin/herdr-app"
+SCRIPTS="$HOME/.claude/skills/duo-workflow/scripts"
+WORK_ROOT="${DUO_WORK_ROOT:-$HOME/Developer/work}"
+NOTES="$HOME/Developer/ticket-notes" # plans; the checker can't write here
+BOARDS="${DUO_BOARD_ROOT:-$HOME/.herdr/boards}"
+CHECKER_ROOT="${DUO_CHECKER_ROOT:-$HOME/.herdr/checker}"
+PHASES="intake setup plan build verify review ship merge"
+
+usage() {
+  echo "usage: duo <TICKET-ID> [intake|setup|plan|build|verify|review|ship|merge] [--dry-run]" >&2
+  exit 2
+}
+
+dry=0
+args=()
+for a in "$@"; do
+  if [[ "$a" == "--dry-run" ]]; then dry=1; else args+=("$a"); fi
+done
+[[ ${#args[@]} -ge 1 && ${#args[@]} -le 2 ]] || usage
+id="$(tr '[:lower:]' '[:upper:]' <<<"${args[0]}")"
+[[ "$id" =~ ^[A-Z]+-[0-9]+$ ]] || usage
+lower="$(tr '[:upper:]' '[:lower:]' <<<"$id")"
+phase="${args[1]:-}"
+if [[ -n "$phase" && " $PHASES " != *" $phase "* ]]; then usage; fi
+
+# do_app <command> <json>: run a Herdr app command and print its JSON.
+# In a dry run, the command goes to stderr and a placeholder result to stdout.
+do_app() {
+  if [[ $dry -eq 1 ]]; then echo "herdr-app do $1 $2" >&2; echo '{"pane":"DRY","terminal":"tDRY","space":"DRY"}'; return; fi
+  "$APP" "do" "$1" "$2"
+}
+# settle_app <command> <json>: like do_app, retried for up to ~10 s; layout commands
+# fail with "isn't on screen" until Herdr has drawn the previous change.
+settle_app() {
+  local i
+  for (( i = 1; i <= 30; i++ )); do
+    if do_app "$1" "$2" 2>/dev/null; then return 0; fi
+    sleep 0.3
+  done
+  echo "duo: herdr-app do $1 failed after $i tries" >&2
+  return 1
+}
+# do_hc <args...>: run hc and print its JSON (dry run: as do_app).
+do_hc() {
+  if [[ $dry -eq 1 ]]; then echo "hc $(printf '%s\0' "$@" | jq -Rsc 'split("\u0000")[:-1]')" >&2; echo '{"address":"tDRY"}'; return; fi
+  local sub="$1"
+  shift
+  "$HC" "$sub" --json "$@" # --json before the program's argv, or the program gets it
+}
+
+# Worktrees for this ticket: <work>/<repo>-<id-lowercase> that are git checkouts.
+worktrees=()
+for d in "$WORK_ROOT"/*-"$lower"; do
+  if [[ -e "$d/.git" ]]; then worktrees+=("$d"); fi
+done
+folder="$WORK_ROOT"
+if [[ ${#worktrees[@]} -eq 1 ]]; then folder="${worktrees[0]}"; fi
+wt_list="${worktrees[*]:-none yet (Phase 2 creates them)}"
+
+plan="none yet"
+if [[ -f "$NOTES/$id plan.md" ]]; then plan="$NOTES/$id plan.md"; fi
+for wt in "${worktrees[@]+"${worktrees[@]}"}"; do
+  for f in "$wt"/docs/plans/*-"$lower"-*.md; do
+    if [[ -f "$f" ]]; then plan="$f"; fi
+  done
+done
+# A fixed session id, so the checker reads exactly this session's transcript.
+session="$(uuidgen | tr '[:upper:]' '[:lower:]')"
+transcript="$HOME/.claude/projects/${folder//[\/.]/-}/$session.jsonl"
+board_dir="$BOARDS/$id"
+
+# Replace an earlier run: its agents (by name) and its space (by name).
+if [[ $dry -eq 0 ]]; then
+  busy=""
+  for n in "$lower-checker" "$lower-watch"; do
+    st="$("$HC" get "$n" --json 2>/dev/null | jq -r 'select(.state=="live") | .status.state // ""' || true)"
+    if [[ "$st" == "working" ]]; then busy="$busy $n"; fi
+  done
+  old_space="$("$APP" ls | jq -r --arg n "$id" '.spaces[] | select(.name==$n) | .id' | head -1)"
+  if [[ -n "$old_space" ]]; then
+    claude_busy="$("$APP" ls | jq -r --arg s "$old_space" '.spaces[] | select(.id==$s) | .tabs[].terminals[] | select(.status=="working") | .terminal' | head -1)"
+    if [[ -n "$claude_busy" ]]; then busy="$busy claude($claude_busy)"; fi
+  fi
+  if [[ -n "$busy" ]]; then
+    if [[ ! -t 0 ]]; then
+      echo "duo: $id has agents mid-turn:$busy. Rerun from a terminal to confirm replacing them." >&2
+      exit 1
+    fi
+    read -r -p "duo: $id has agents mid-turn:$busy. Replace them? [y/N] " ok
+    [[ "$ok" == "y" || "$ok" == "Y" ]] || { echo "duo: left $id as it is."; exit 1; }
+  fi
+  for n in "$lower-relay" "$lower-watch" "$lower-checker"; do
+    "$HC" kill "$n" >/dev/null 2>&1 || true
+    "$HC" rm "$n" >/dev/null 2>&1 || true
+  done
+  if [[ -n "$old_space" ]]; then "$APP" "do" space.close "{\"id\":\"$old_space\",\"confirmed\":true}" >/dev/null; fi
+  "$SCRIPTS/board.sh" init "$id" "$id" >/dev/null
+  "$SCRIPTS/board.sh" session "$id" "$transcript" >/dev/null
+  mkdir -p "$CHECKER_ROOT/$id"
+else
+  echo "$SCRIPTS/board.sh init $id $id" >&2
+  echo "$SCRIPTS/board.sh session $id $transcript" >&2
+fi
+
+# 0. Linear: starting work moves the ticket to In Progress (only from Triage, Backlog or Todo).
+# Never fatal: offline, no key, or a made-up ticket just prints a note.
+LINEAR="${DUO_LINEAR:-$SCRIPTS/linear.sh}"
+if [[ $dry -eq 1 ]]; then
+  echo "$LINEAR start $id" >&2
+else
+  echo "duo: linear: $("$LINEAR" start "$id" 2>&1 | tail -1 || true)"
+fi
+
+# 1. The space, with Claude.
+skill="/duo-workflow $id${phase:+ $phase}"
+# A made-up ticket (not in Linear) keeps its text in ticket-notes: point Claude at it.
+if [[ -f "$NOTES/$id ticket.md" ]]; then skill="$skill (not in Linear: the ticket is $NOTES/$id ticket.md)"; fi
+made="$(do_app space.new "$(jq -nc --arg n "$id" --arg f "$folder" --arg s "$skill" \
+  --arg sid "$session" '{name: $n, folder: $f, tab: $n, argv: ["claude", "--session-id", $sid, $s], focus: true}')")"
+space="$(jq -r .space <<<"$made")"
+claude="$(jq -r .terminal <<<"$made")"
+pane="DRY"
+if [[ $dry -eq 0 ]]; then
+  open -a Herdr # Herdr lays out panes only while its window is on screen
+  "$APP" "do" space.select "{\"id\":\"$space\"}" >/dev/null
+  pane="$("$APP" ls | jq -r --arg t "$claude" '.spaces[].tabs[].terminals[] | select(.terminal==$t) | .pane')"
+fi
+
+# 2. No board strip in the tab: the Today layout's dashboard shows every ticket's board.
+
+# 3. The checkers. Same context for both.
+context="Ticket: $id. Claude's hc terminal: $claude. Board folder: $board_dir. Plan: $plan. Worktrees: $wt_list. Claude's transcripts: read every transcript listed in $board_dir/sessions (one per session on this ticket, oldest first; the last is the current session, and appears once Claude writes its first message). Approvals from earlier sessions count. If worktrees appear later, they are $WORK_ROOT/<repo>-$lower."
+checker="$(do_hc run --bg --no-parent --name "$lower-checker" --label "duo.ticket=$id" --label duo.role=checker \
+  --cwd "$CHECKER_ROOT/$id" checker "$context Set yourself up (board.sh model/state), then wait for CHECKPOINT requests from Claude.")"
+checker_t="$(jq -r .address <<<"$checker")"
+watch="$(do_hc run --bg --no-parent --name "$lower-watch" --label "duo.ticket=$id" --label duo.role=watch \
+  --cwd "$CHECKER_ROOT/$id" checker-watch "$context Set yourself up (board.sh model/state watching), then wait for watch pings.")"
+watch_t="$(jq -r .address <<<"$watch")"
+# The task must have reached each checker, or it runs with no ticket (hc manual: first_message.sent).
+for started in "$checker" "$watch"; do
+  if [[ "$(jq -r '.first_message.sent // true' <<<"$started")" != "true" ]]; then
+    echo "duo: WARNING $(jq -r .address <<<"$started") did not get its first task ($(jq -r '.first_message.reason // "unknown"' <<<"$started")). Run: hc read $(jq -r .address <<<"$started")" >&2
+    failed_start=1
+  fi
+done
+
+# 4. Checker pane to the right of Claude.
+settle_app pane.focus "{\"pane\":\"$pane\"}" >/dev/null
+settle_app terminal.keep "{\"terminal\":\"$checker_t\",\"place\":\"right\"}" >/dev/null
+settle_app pane.focus "{\"pane\":\"$pane\"}" >/dev/null
+
+# 5. The relay (hidden): pings the watch after each Claude turn.
+do_hc run --bg --no-parent --name "$lower-relay" --label "duo.ticket=$id" --label duo.role=relay \
+  --cwd "$CHECKER_ROOT/$id" -- env "DUO_TICKET=$id" "DUO_BOARD_DIR=$board_dir" "DUO_WORKTREE_GLOB=$WORK_ROOT/*-$lower" "$SCRIPTS/relay.sh" "$claude" "$watch_t" >/dev/null
+
+if [[ -n "${failed_start:-}" ]]; then exit 1; fi
+echo "duo: $id ready. Claude $claude, checker $checker_t ($lower-checker), watch $watch_t ($lower-watch), relay $lower-relay."
+echo "      Claude starts in $folder. Worktrees: $wt_list. Plan: $plan."

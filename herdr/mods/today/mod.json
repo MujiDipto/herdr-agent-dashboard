@@ -1,0 +1,26 @@
+{
+  "place": "none",
+  "palette": [
+    {
+      "title": "Switch to Herdr layout",
+      "command": "layout.switch",
+      "args": {
+        "name": "main"
+      },
+      "words": "today dashboard"
+    },
+    {
+      "title": "Switch to Today",
+      "command": "layout.switch",
+      "args": {
+        "name": "today"
+      },
+      "words": "dashboard tickets"
+    },
+    {
+      "title": "Home: every open ticket",
+      "command": "today.home",
+      "words": "home dashboard tickets decisions"
+    }
+  ]
+}

@@ -1,0 +1,220 @@
+// Pure logic for the Home and ticket pages: timeline lanes from a board's events.log, a ticket's
+// detail (decision card, phase stepper, done-means, decisions made for you), the Home summary,
+// and the sidebar's groups. No herdr imports: node tests it.
+
+import { PHASES, ago } from "./model.js";
+
+const STEP_GATE_NAMES = { 1: "Scope", 2: "Setup", 3: "Plan", 4: "Build mode", 5: "Verification", 6: "Review fixes", 7: "Push and PR" };
+const CHATGPT_EVENTS = new Set(["verdict", "gate-decision"]);
+
+function parse(text) {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+// "<ISO> <kind> <rest>" -> { t, kind, rest }, or null for anything else.
+function parseLine(line) {
+  const m = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z) (\S+) ?(.*)$/.exec(line);
+  if (!m) return null;
+  const t = Date.parse(m[1]);
+  if (Number.isNaN(t)) return null;
+  return { t, kind: m[2], rest: m[3] };
+}
+
+function isChatgptActivity(e) {
+  if (CHATGPT_EVENTS.has(e.kind)) return true;
+  if (e.kind === "state" && e.rest === "reviewing") return true;
+  return false;
+}
+
+/** lanes(eventsText, now, windowMin) -> positions as 0..1 fractions of the window. */
+export function lanes(eventsText, now, windowMin) {
+  const end = now.getTime();
+  const start = end - windowMin * 60000;
+  const x = (t) => Math.min(1, Math.max(0, (t - start) / (end - start)));
+  const events = String(eventsText ?? "").split("\n").map(parseLine).filter(Boolean).sort((a, b) => a.t - b.t);
+
+  const phases = [];
+  const waits = [];
+  const markers = [];
+  const claude = [];
+  const chatgpt = [];
+  let open = null; // the gate being waited on: { t, approvedByChatgpt }
+  let waitingMinutes = 0;
+
+  for (const e of events) {
+    if (e.kind === "phase") {
+      const m = /^([1-8]) (.+)$/.exec(e.rest);
+      if (m && phases.at(-1)?.n !== Number(m[1])) phases.push({ n: Number(m[1]), name: m[2], t: e.t });
+    } else if (e.kind === "gate") {
+      if (e.rest === "--clear") {
+        if (open) {
+          waits.push({ t0: open.t, t1: e.t });
+          if (!open.approvedByChatgpt) markers.push({ t: e.t, by: "you" });
+        }
+        open = null;
+      } else if (!open || open.text !== e.rest) {
+        // A new gate, or the same gate reworded (board.sh restarts gate_at then too).
+        if (open) waits.push({ t0: open.t, t1: e.t });
+        open = { t: e.t, text: e.rest, approvedByChatgpt: false };
+      }
+    } else if (e.kind === "gate-decision") {
+      const m = /^([1-8]) (APPROVE|ESCALATE)/.exec(e.rest);
+      if (m && m[2] === "APPROVE") {
+        markers.push({ t: e.t, by: "chatgpt", phase: Number(m[1]) });
+        if (open) open.approvedByChatgpt = true;
+      }
+    } else if (e.kind === "relay" && e.rest === "ping") {
+      claude.push(e.t);
+    }
+    if (isChatgptActivity(e)) chatgpt.push(e.t);
+  }
+  if (open) {
+    waits.push({ t0: open.t, t1: end });
+    markers.push({ t: open.t, by: "pending" });
+    waitingMinutes = Math.floor((end - open.t) / 60000);
+  }
+
+  const segments = phases.map((p, i) => ({ n: p.n, name: p.name, t0: p.t, t1: phases[i + 1]?.t ?? end }))
+    .filter((s) => s.t1 > start)
+    .map((s) => ({ n: s.n, name: s.name, x0: x(s.t0), x1: x(s.t1) }));
+  const inWindow = (t) => t >= start && t <= end;
+  return {
+    segments,
+    waits: waits.filter((w) => w.t1 > start).map((w) => ({ x0: x(w.t0), x1: x(w.t1) })),
+    markers: markers.filter((m) => inWindow(m.t) || m.by === "pending")
+      .sort((a, b) => a.t - b.t).map((m) => ({ x: x(m.t), by: m.by, phase: m.phase ?? null })),
+    claude: claude.filter(inWindow).map(x),
+    chatgpt: chatgpt.filter(inWindow).map(x),
+    waitingMinutes,
+  };
+}
+
+function asQuestion(text) {
+  const t = String(text).trim().replace(/[.?!]+$/, "");
+  return `${t.charAt(0).toUpperCase()}${t.slice(1)}?`;
+}
+
+function timeOf(at) {
+  const t = Date.parse(at ?? "");
+  if (Number.isNaN(t)) return 0;
+  return t;
+}
+
+// The decision card: the gate Claude is waiting on, its question and options, and ChatGPT's
+// escalation reason when it escalated this gate (a decision made after the gate was set).
+function decisionOf(c, k, now) {
+  if (!c?.gate) return null;
+  const since = c.gate_at ?? null;
+  const esc = (k?.gate_decisions ?? []).filter((g) => g.decision === "ESCALATE" && timeOf(g.at) >= timeOf(since) - 5 * 60000).at(-1);
+  const ask = c.ask && timeOf(c.ask.at) >= timeOf(since) - 60000 ? c.ask : null;
+  return {
+    question: ask?.question ?? asQuestion(c.gate),
+    options: ask?.options ?? [],
+    why: esc?.reason ?? null,
+    at: since,
+    ago: ago(since, now),
+  };
+}
+
+function stepsOf(c, k) {
+  const phase = c?.phase ?? 0;
+  const approved = new Set((k?.gate_decisions ?? []).filter((g) => g.decision === "APPROVE").map((g) => g.phase));
+  return PHASES.map((name, i) => {
+    const n = i + 1;
+    let state = "todo";
+    if (n < phase) state = "done";
+    if (n === phase) state = "now";
+    let by = null;
+    if (approved.has(n)) by = "chatgpt";
+    if (n === 8) by = "you"; // merging is always the user's
+    return { n, name, state, by };
+  });
+}
+
+/** ticketDetail({claude, checker} texts, now) -> { decision, steps, criteria, tests, madeForYou } */
+export function ticketDetail(texts, now) {
+  const c = parse(texts?.claude);
+  const k = parse(texts?.checker);
+  const madeForYou = (k?.gate_decisions ?? []).filter((g) => g.decision === "APPROVE")
+    .map((g) => ({ name: STEP_GATE_NAMES[g.phase] ?? `Phase ${g.phase}`, reason: g.reason, ago: ago(g.at, now), at: g.at }))
+    .sort((a, b) => timeOf(b.at) - timeOf(a.at));
+  return {
+    decision: decisionOf(c, k, now),
+    steps: stepsOf(c, k),
+    criteria: Array.isArray(c?.criteria) ? c.criteria : [],
+    tests: c?.tests ? { pass: c.tests.pass, total: c.tests.total } : null,
+    madeForYou,
+  };
+}
+
+function sameLocalDay(a, b) {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+}
+
+/** homeSummary({ticket: detail}, now) -> { heldMinutes, approvedToday, decisions (oldest first) } */
+export function homeSummary(details, now) {
+  let heldMinutes = 0;
+  let approvedToday = 0;
+  const decisions = [];
+  for (const [ticket, d] of Object.entries(details)) {
+    if (d.decision) {
+      decisions.push({ ticket, ...d.decision });
+      // An unknown start time (old or hand-edited board) adds nothing rather than decades.
+      if (timeOf(d.decision.at) > 0) heldMinutes += Math.max(0, Math.floor((now.getTime() - timeOf(d.decision.at)) / 60000));
+    }
+    approvedToday += d.madeForYou.filter((m) => sameLocalDay(new Date(timeOf(m.at)), now)).length;
+  }
+  decisions.sort((a, b) => timeOf(a.at) - timeOf(b.at));
+  return { heldMinutes, approvedToday, decisions };
+}
+
+function minutesLabel(m) {
+  if (m === undefined || m === null) return "";
+  if (m < 60) return `${m}m`;
+  if (m < 60 * 24) return `${Math.floor(m / 60)}h`;
+  return `${Math.floor(m / 1440)}d`;
+}
+
+/** sidebarGroups(dashboardView, spaces, waitMinutesBySpaceId) -> [{ label, tickets }] */
+export function sidebarGroups(view, spaces, waits) {
+  const needs = view.cards.filter((c) => c.status === "stopped" || c.status === "needs")
+    .sort((a, b) => (a.status === "stopped" ? 0 : 1) - (b.status === "stopped" ? 0 : 1));
+  const running = view.cards.filter((c) => !needs.includes(c));
+  const ticketSpaces = new Set(view.cards.map((c) => c.spaceId));
+  const groups = [];
+  const entry = (c, right) => ({ ticket: c.ticket, spaceId: c.spaceId, status: c.status, active: c.active, right, claude: c.claude, chatgpt: c.chatgpt, watch: c.watch });
+  if (needs.length) groups.push({ label: "Needs you", tickets: needs.map((c) => entry(c, minutesLabel(waits.get(c.spaceId)))) });
+  if (running.length) groups.push({ label: "In progress", tickets: running.map((c) => entry(c, phaseLabel(c.phase, true).replace("Phase ", ""))) });
+  const other = spaces.filter((s) => !ticketSpaces.has(s.id) && !/^[A-Z]+-[0-9]+$/.test(s.name));
+  if (other.length) groups.push({ label: "Other", tickets: other.map((s) => ({ ticket: s.name, spaceId: s.id, status: "other", active: Boolean(s.active), right: "" })) });
+  return groups;
+}
+
+/** The space Home shows below the dashboard: the first space that isn't a ticket (the plain terminal). */
+export function homeSpaceOf(spaces) {
+  return spaces.find((s) => !/^[A-Z]+-[0-9]+$/.test(s.name)) ?? null;
+}
+
+/** myTickets(linearList, spaces) -> { open, backlog }: Linear tickets split for Home, each marked with
+ *  the Herdr space already working it (by name), so the row offers Open instead of Start. */
+export function myTickets(list, spaces) {
+  const byName = new Map(spaces.map((s) => [s.name, s.id]));
+  const rows = (list ?? []).map((x) => ({ ...x, spaceId: byName.get(x.id) ?? null }));
+  return {
+    open: rows.filter((x) => x.stateType !== "backlog"),
+    backlog: rows.filter((x) => x.stateType === "backlog"),
+  };
+}
+
+/** "Phase 6/8 · Review" (short: "Phase 6/8"); "Starting" before Phase 1 is recorded. */
+export function phaseLabel(phase, short = false) {
+  const n = phase?.n ?? 0;
+  if (n < 1) return "Starting";
+  if (short || !phase.name) return `Phase ${n}/8`;
+  return `Phase ${n}/8 · ${phase.name}`;
+}

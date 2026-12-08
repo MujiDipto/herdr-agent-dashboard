@@ -1,0 +1,152 @@
+// Run: node --test pages.test.mjs
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { lanes, ticketDetail, homeSummary, sidebarGroups } from "./pages.js";
+
+const now = new Date("2026-12-08T12:00:00Z");
+const iso = (minAgo) => new Date(now.getTime() - minAgo * 60000).toISOString().replace(/\.\d{3}Z$/, "Z");
+const ev = (minAgo, rest) => `${iso(minAgo)} ${rest}`;
+
+test("lanes: phases become clipped segments in time order", () => {
+  const log = [ev(90, "phase 1 Intake"), ev(90, "phase 1 Intake"), ev(60, "phase 3 Plan"), ev(30, "phase 4 Build")].join("\n");
+  const l = lanes(log, now, 120);
+  assert.deepEqual(l.segments.map((s) => [s.n, s.name]), [[1, "Intake"], [3, "Plan"], [4, "Build"]]);
+  assert.equal(l.segments[0].x0, 0.25);
+  assert.equal(l.segments[0].x1, 0.5);
+  assert.equal(l.segments[2].x1, 1);
+});
+
+test("lanes: a phase begun before the window starts at its edge", () => {
+  const l = lanes([ev(300, "phase 6 Review"), ev(10, "phase 7 Ship")].join("\n"), now, 120);
+  assert.equal(l.segments[0].x0, 0);
+  assert.equal(l.segments[0].name, "Review");
+});
+
+test("lanes: gates approved by ChatGPT, approved by you, and still open", () => {
+  const log = [
+    ev(100, "phase 1 Intake"),
+    ev(95, "gate-decision 1 APPROVE fits"),
+    ev(80, "gate approve the plan"),
+    ev(60, "gate --clear"),
+    ev(20, "gate choose where sent state lives"),
+    ev(19, "gate-decision 3 ESCALATE stored data"),
+  ].join("\n");
+  const l = lanes(log, now, 120);
+  assert.deepEqual(l.markers.map((m) => m.by), ["chatgpt", "you", "pending"]);
+  assert.deepEqual(l.waits.map((w) => [w.x0, w.x1]), [[40 / 120, 60 / 120], [100 / 120, 1]]);
+});
+
+test("lanes: a gate set before the window and never cleared hatches the whole lane", () => {
+  const l = lanes([ev(400, "gate decide finding")].join("\n"), now, 120);
+  assert.deepEqual(l.waits.map((w) => [w.x0, w.x1]), [[0, 1]]);
+  assert.equal(l.waitingMinutes, 400);
+});
+
+test("lanes: activity ticks for each agent; junk lines are skipped", () => {
+  const log = ["garbage", "", ev(30, "relay ping"), ev(29, "relay beat"), ev(20, "verdict 6 1 PASS /r.md"), ev(10, "state reviewing"), "2026-99-99 phase x"].join("\n");
+  const l = lanes(log, now, 120);
+  assert.deepEqual(l.claude, [90 / 120]);
+  assert.deepEqual(l.chatgpt, [100 / 120, 110 / 120]);
+});
+
+test("lanes: empty or missing log gives empty lanes", () => {
+  const l = lanes(null, now, 120);
+  assert.deepEqual([l.segments, l.markers, l.waits, l.claude, l.chatgpt], [[], [], [], [], []]);
+});
+
+const board = (claude, checker = {}) => ({ claude: JSON.stringify({ phase: 4, phase_name: "Build", gate: null, ...claude }), checker: JSON.stringify({ gate_decisions: [], verdicts: [], ...checker }) });
+
+test("ticketDetail: decision from ask, with ChatGPT's escalation reason", () => {
+  const d = ticketDetail(board(
+    { phase: 1, gate: "choose where sent state lives", gate_at: iso(3), ask: { question: "Where does sent state live?", options: [{ label: "Use outbox.log", recommended: true }, { label: "New file", recommended: false }], at: iso(3) } },
+    { gate_decisions: [{ phase: 1, decision: "ESCALATE", reason: "stored data", at: iso(4) }] },
+  ), now);
+  assert.equal(d.decision.question, "Where does sent state live?");
+  assert.equal(d.decision.options.length, 2);
+  assert.equal(d.decision.why, "stored data");
+  assert.equal(d.decision.ago, "3m");
+});
+
+test("ticketDetail: a gate without ask becomes a question with no options; old escalation ignored", () => {
+  const d = ticketDetail(board({ gate: "decide finding, then ship", gate_at: iso(5) }, { gate_decisions: [{ phase: 1, decision: "ESCALATE", reason: "old", at: iso(50) }] }), now);
+  assert.equal(d.decision.question, "Decide finding, then ship?");
+  assert.deepEqual(d.decision.options, []);
+  assert.equal(d.decision.why, null);
+});
+
+test("ticketDetail: no gate, no decision; stepper marks who approved", () => {
+  const d = ticketDetail(board({ phase: 4 }, { gate_decisions: [{ phase: 1, decision: "APPROVE", reason: "fits", at: iso(30) }, { phase: 3, decision: "APPROVE", reason: "plan ok", at: iso(10) }] }), now);
+  assert.equal(d.decision, null);
+  assert.deepEqual(d.steps.map((s) => s.state), ["done", "done", "done", "now", "todo", "todo", "todo", "todo"]);
+  assert.deepEqual(d.steps.map((s) => s.by), ["chatgpt", null, "chatgpt", null, null, null, null, "you"]);
+  assert.deepEqual(d.madeForYou.map((m) => [m.name, m.reason, m.ago]), [["Plan", "plan ok", "10m"], ["Scope", "fits", "30m"]]);
+});
+
+test("ticketDetail: criteria and tests pass through; old boards have none", () => {
+  const d = ticketDetail(board({ criteria: [{ text: "a", state: "done", note: "test" }], tests: { pass: 3, total: 4 } }), now);
+  assert.deepEqual(d.criteria, [{ text: "a", state: "done", note: "test" }]);
+  assert.deepEqual(d.tests, { pass: 3, total: 4 });
+  const old = ticketDetail(board({}), now);
+  assert.deepEqual([old.criteria, old.tests], [[], null]);
+  assert.equal(ticketDetail({ claude: "not json", checker: null }, now).steps.length, 8);
+});
+
+test("homeSummary: held-up minutes, approvals today, decisions oldest first", () => {
+  const details = {
+    A: ticketDetail(board({ gate: "x", gate_at: iso(363) }, { gate_decisions: [{ phase: 6, decision: "APPROVE", reason: "r", at: iso(400) }] }), now),
+    B: ticketDetail(board({ gate: "y", gate_at: iso(3) }, { gate_decisions: [{ phase: 1, decision: "APPROVE", reason: "r", at: iso(30) }, { phase: 3, decision: "APPROVE", reason: "r", at: iso(20) }] }), now),
+    C: ticketDetail(board({}, { gate_decisions: [{ phase: 1, decision: "APPROVE", reason: "r", at: "2026-12-01T10:00:00Z" }] }), now),
+  };
+  const h = homeSummary(details, now);
+  assert.equal(h.heldMinutes, 366);
+  assert.equal(h.approvedToday, 3);
+  assert.deepEqual(h.decisions.map((d) => d.ticket), ["A", "B"]);
+});
+
+test("sidebarGroups: needs you, running, other", () => {
+  const view = {
+    cards: [
+      { ticket: "T3", spaceId: "s3", status: "needs", phase: { name: "Intake" }, claude: { text: "Q?" }, chatgpt: { text: "Escalated" }, watch: "ok", active: false },
+      { ticket: "T2", spaceId: "s2", status: "working", phase: { n: 4, name: "Build" }, claude: { text: "Working" }, chatgpt: { text: "Approved plan for you" }, watch: "ok", active: true },
+      { ticket: "T9", spaceId: "s9", status: "stopped", phase: { name: "Build" }, claude: { text: "Halted" }, chatgpt: { text: "Stopped Claude" }, watch: null, active: false },
+    ],
+  };
+  const g = sidebarGroups(view, [{ id: "s0", name: "~" }, { id: "s2", name: "T2" }], new Map([["s3", 3], ["s9", 1]]));
+  assert.deepEqual(g.map((x) => [x.label, x.tickets.map((t) => t.ticket)]), [["Needs you", ["T9", "T3"]], ["In progress", ["T2"]], ["Other", ["~"]]]);
+  assert.deepEqual(g[0].tickets[1].right, "3m");
+  assert.deepEqual(g[1].tickets[0].right, "4/8");
+});
+
+import { myTickets } from "./pages.js";
+test("myTickets: backlog folded apart; running tickets know their space; order kept", () => {
+  const list = [
+    { id: "ACME-1", stateType: "started", state: "In Progress" },
+    { id: "ACME-2", stateType: "backlog", state: "Backlog" },
+    { id: "ACME-3", stateType: "unstarted", state: "Todo" },
+  ];
+  const m = myTickets(list, [{ id: "s1", name: "ACME-1" }, { id: "s0", name: "~" }]);
+  assert.deepEqual(m.open.map((x) => [x.id, x.spaceId]), [["ACME-1", "s1"], ["ACME-3", null]]);
+  assert.deepEqual(m.backlog.map((x) => x.id), ["ACME-2"]);
+  assert.deepEqual(myTickets(null, []), { open: [], backlog: [] });
+});
+
+import { phaseLabel } from "./pages.js";
+test("phaseLabel: phase number out of 8, with or without the name", () => {
+  assert.equal(phaseLabel({ n: 6, name: "Review" }), "Phase 6/8 · Review");
+  assert.equal(phaseLabel({ n: 6, name: "Review" }, true), "Phase 6/8");
+  assert.equal(phaseLabel({ n: 0, name: "" }), "Starting");
+  assert.equal(phaseLabel(undefined), "Starting");
+});
+
+test("audit: a gate whose text changes restarts the wait (matches board.sh's gate_at)", () => {
+  const log = [ev(53, "gate approve the plan"), ev(23, "gate approve the revised plan")].join("\n");
+  const l = lanes(log, now, 120);
+  assert.equal(l.waitingMinutes, 23);
+});
+
+test("audit: unknown gate time never produces a huge 'held up' total; bad gate value doesn't throw", () => {
+  const d = ticketDetail(board({ gate: "x", gate_at: null, updated_at: null }), now);
+  assert.equal(homeSummary({ A: d }, now).heldMinutes, 0);
+  assert.doesNotThrow(() => ticketDetail(board({ gate: 42, gate_at: iso(5) }), now));
+  assert.equal(ticketDetail(board({ gate: 42, gate_at: iso(5) }), now).decision.question, "42?");
+});
