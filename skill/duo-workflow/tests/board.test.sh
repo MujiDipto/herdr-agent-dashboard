@@ -169,5 +169,17 @@ bash "$BOARD" pr ACME-1 core 190 >/dev/null
 assert_eq "pr stored" "core 190" "$(cj '"\(.pr.repo) \(.pr.number)"')"
 bash "$BOARD" pr ACME-1 core abc >/dev/null 2>&1
 assert_eq "pr number must be a number" "2" "$?"
+# feedback: did an escalation need the person? (saved on the board and in one log for tuning)
+export DUO_FEEDBACK_LOG="$DUO_BOARD_ROOT/gate-feedback.jsonl"
+bash "$BOARD" gate ACME-1 "choose where state lives" >/dev/null
+printf 'DECISION: ESCALATE\nCATEGORY: 2\nREASON: stored data\n' >"$dir/reports/gate-1.md"
+bash "$BOARD" phase ACME-1 1 Intake >/dev/null
+bash "$BOARD" feedback ACME-1 not_needed "just a frontend default" >/dev/null
+assert_eq "feedback on the board" "not_needed" "$(kj '.feedback[-1].verdict')"
+assert_eq "feedback keeps the gate it was about" "choose where state lives|1" "$(kj '.feedback[-1] | "\(.gate)|\(.phase)"')"
+assert_eq "feedback log line has ChatGPT's category and reason" "2|stored data|just a frontend default" "$(tail -1 "$DUO_FEEDBACK_LOG" | jq -r '"\(.category)|\(.reason)|\(.note)"')"
+bash "$BOARD" feedback ACME-1 maybe >/dev/null 2>&1
+assert_eq "feedback verdict must be needed or not_needed" "2" "$?"
+bash "$BOARD" gate ACME-1 --clear >/dev/null
 echo "---"
 if [[ $fails -eq 0 ]]; then echo "all passed"; else echo "$fails failed"; exit 1; fi

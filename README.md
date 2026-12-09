@@ -25,6 +25,11 @@ on your behalf, and can stop Claude. You only get pulled in for what's critical,
   after reading your tickets (backlog included) and the code.
 - **PR status after Ship:** once Claude opens the PR, the card follows it: CI running or failing,
   approvals, conflicts, ready to merge, merged (GitHub via `gh`, or Reach).
+- **Learning when to ask you:** every gate card on Home asks "Did this need you?" (Yes / No,
+  ChatGPT could decide); answers go on the ticket's board and into `~/.herdr/gate-feedback.jsonl`,
+  the data for tuning when ChatGPT escalates. While `~/.herdr/strict-plan-gates` exists (the
+  learning period), ChatGPT also escalates the plan gate of every non-small ticket, giving its own
+  view first; delete the file to end it.
 - **Reminders:** a second notification when a decision has waited an hour, and one at 5 pm.
 - **Shortcuts:** ⌘⇧H Home, ⌘⇧T Tickets, ⌘⇧G Progress, ⌘⇧J jump to whatever has waited longest.
 - **Sidebar:** Home, Tickets, Progress, and every ticket grouped *Needs you* / *In progress*, with the

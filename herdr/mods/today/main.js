@@ -495,7 +495,38 @@ export default class Today extends View {
       .child(div().mt(12).text_size(16).font_weight(500).text_color(t.foreground).truncate().child(d.question))
       .child(div().mt(6).text_size(12.5).text_color(t.muted).truncate().child(chatgpt))
       .child(div().flex_1().min_h(14))
-      .child(answers);
+      .child(answers)
+      .when("feedback" in d, (el) => el.child(this.feedbackRow(t, card, d)));
+  }
+
+  // "Did this need you?": your verdict on a gate, saved for tuning when ChatGPT asks (board.sh feedback).
+  feedbackRow(t, card, d) {
+    const key = `${card.ticket}@${d.at}`;
+    const given = this.feedbackSent?.[key] ?? d.feedback;
+    const row = h_flex().id(`fb-${card.ticket}`).h(30).gap(10).items_center().border_t_1().border_color(t.border).text_size(12);
+    if (given) {
+      let text = "Noted: this needed you.";
+      if (given === "not_needed") text = "Noted: ChatGPT could have decided this.";
+      return row.child(div().text_color(t.dim).child(text));
+    }
+    const send = (verdict) => (_e, cx) => {
+      cx.stop_propagation();
+      this.feedbackSent = { ...(this.feedbackSent ?? {}), [key]: verdict };
+      cx.notify();
+      cx.spawn(async (cx) => {
+        const r = await exec(`${home()}/.claude/skills/duo-workflow/scripts/board.sh`, ["feedback", card.ticket, verdict], { timeout: 10000 }).catch(() => null);
+        if (!r || r.code !== 0) {
+          delete this.feedbackSent[key];
+          notify({ title: "Feedback not saved", body: (r?.stderr || "board.sh failed").slice(0, 200), level: "warning" });
+        }
+        cx.notify();
+      });
+    };
+    const btn = (id, label, verdict) => div().id(id).px(8).py(1).rounded(5).border_1().border_color(t.input).text_color(t.muted)
+      .cursor_pointer().hover((s) => s.text_color(t.foreground).border_color(t.muted)).on_click(send(verdict)).child(label);
+    return row.child(div().text_color(t.dim).child("Did this need you?"))
+      .child(btn(`fb-yes-${card.ticket}`, "Yes", "needed"))
+      .child(btn(`fb-no-${card.ticket}`, "No, ChatGPT could decide", "not_needed"));
   }
 
   lane(t, card, l, trackW) {

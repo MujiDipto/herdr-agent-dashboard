@@ -222,3 +222,15 @@ test("fromGitHub: gh pr view JSON maps onto the same PR summary", () => {
   assert.equal(prSummary(7, fromGitHub({ ...gh, state: "MERGED", mergedAt: "2026-12-09T00:00:00Z" })).text, "PR #7 merged");
   assert.equal(fromGitHub(null), null);
 });
+
+test("ticketDetail: the decision knows your feedback on this gate (not an older one)", () => {
+  const c = { phase: 3, gate: "approve the plan", gate_at: iso(10) };
+  const d = ticketDetail(board(c, { feedback: [{ gate_at: iso(60), verdict: "needed" }, { gate_at: iso(10), verdict: "not_needed" }] }), now);
+  assert.equal(d.decision.feedback, "not_needed");
+  assert.equal(ticketDetail(board(c, { feedback: [{ gate_at: iso(60), verdict: "needed" }] }), now).decision.feedback, null);
+});
+
+test("sidebarGroups: a wait under a minute reads now", () => {
+  const view = { cards: [{ ticket: "T1", spaceId: "s1", status: "needs", phase: { n: 1, name: "Intake" }, claude: { text: "Q?" }, chatgpt: { text: "x" }, watch: null, active: false }] };
+  assert.equal(sidebarGroups(view, [], new Map([["s1", 0]]))[0].tickets[0].right, "now");
+});

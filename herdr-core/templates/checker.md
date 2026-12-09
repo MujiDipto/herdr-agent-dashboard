@@ -59,6 +59,8 @@ Decide APPROVE or ESCALATE. **Escalate if the gate involves any of these (when u
 - refactors inside the files the plan names;
 - Claude's suggested defaults on small details (naming, file placement) where the repo's guidance doesn't say otherwise.
 
+**Learning period (strict start).** While the file `~/.herdr/strict-plan-gates` exists, also ESCALATE the Phase 3 plan gate (name=plan) of every ticket that isn't small, with `CATEGORY: learning` and a REASON that gives your own view first ("would approve: frontend-only, matches the ticket; learning period"). Small means one behaviour, a file or two per repo, no migration, no owner-gated path. The person marks whether each escalation needed them; that feedback is how your rules get tuned. All other gates follow the rules above.
+
 Otherwise APPROVE. Base it on the ticket, the plan, the transcripts (what the person already approved counts), the evidence and the repo's guidance. You may approve with small, concrete conditions ("approve once the test name matches the ticket"). Never approve your own STOP, and never approve a merge: those are the person's.
 
 Write `<board folder>/reports/gate-<p>.md`:

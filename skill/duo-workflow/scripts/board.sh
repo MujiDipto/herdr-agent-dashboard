@@ -16,6 +16,7 @@ usage: board.sh <command> <TICKET-ID> [args]
            ask <ID> <question> <option>... (a leading * marks the recommended option; cleared with the gate)
            criteria <ID> add <text> | criteria <ID> mark <n> done|now|open [note] | tests <ID> <pass> <total>
            pr <ID> <repo> <number> (the ticket's pull request, after Ship opens it)
+  Person:  feedback <ID> needed|not_needed [note] (did the gate waiting now really need them?)
   Checker: state <ID> watching|reviewing|idle | model <ID> <name> | watch <ID> watching|idle
   Relay:   relay <ID> beat|ping
            verdict <ID> <phase> <n> PASS|CONCERNS|STOP|SKIPPED <report-path>
@@ -116,6 +117,21 @@ case "$cmd" in
   pr)
     [[ $# -eq 2 && "$2" =~ ^[0-9]+$ ]] || usage
     update "$claude" '.pr = {repo: $r, number: ($n | tonumber), at: $now}' --arg r "$1" --arg n "$2" ;;
+  feedback)
+    # The person's verdict on the gate waiting now: kept on the board and in one log across
+    # tickets ($DUO_FEEDBACK_LOG), with ChatGPT's category and reason, for tuning when to ask.
+    [[ ($# -eq 1 || $# -eq 2) && "$1" =~ ^(needed|not_needed)$ ]] || usage
+    phase="$(jq -r '.phase // 0' "$claude")"
+    report="$dir/reports/gate-$phase.md"
+    cat_="$(sed -n 's/^CATEGORY: *//p' "$report" 2>/dev/null | head -1)"
+    reason="$(sed -n 's/^REASON: *//p' "$report" 2>/dev/null | head -1)"
+    entry="$(jq -c --arg v "$1" --arg note "${2:-}" --arg now "$(now)" --arg id "$id" --arg c "$cat_" --arg r "$reason" \
+      '{ticket: $id, phase: .phase, gate: .gate, gate_at: .gate_at, verdict: $v, note: (if $note == "" then null else $note end),
+        category: (if $c == "" then null else $c end), reason: (if $r == "" then null else $r end), at: $now}' "$claude")"
+    update "$checker" '.feedback = ((.feedback // []) + [$e])' --argjson e "$entry"
+    log_file="${DUO_FEEDBACK_LOG:-$HOME/.herdr/gate-feedback.jsonl}"
+    mkdir -p "$(dirname "$log_file")"
+    echo "$entry" >>"$log_file" ;;
   clear-stop)
     [[ $# -eq 0 ]] || usage
     update "$claude" '.stop_cleared_at = $now'

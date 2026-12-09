@@ -70,6 +70,10 @@ The reviewer acts as the codebase's owner and maintainer, and escalates when a g
 It approves on its own: UI, copy and styling within the ticket; frontend using existing APIs
 unchanged; tests, docs and comments; refactors inside planned files. When unsure, it escalates.
 
+**Learning period:** while `~/.herdr/strict-plan-gates` exists, the reviewer also escalates the
+Phase 3 plan gate of every non-small ticket (`CATEGORY: learning`), with its own view in the reason.
+The user marks on Home whether each escalation needed them (`board.sh feedback <ID> needed|not_needed`).
+
 When escalating with options, ask in **plain text with numbered options** (not a picker) and record
 them for the dashboard, which can type the user's answer back to you:
 

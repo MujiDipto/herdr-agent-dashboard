@@ -112,12 +112,15 @@ function decisionOf(c, k, now) {
   const since = c.gate_at ?? null;
   const esc = (k?.gate_decisions ?? []).filter((g) => g.decision === "ESCALATE" && timeOf(g.at) >= timeOf(since) - 5 * 60000).at(-1);
   const ask = c.ask && timeOf(c.ask.at) >= timeOf(since) - 60000 ? c.ask : null;
+  // Your verdict on this gate, if you've given one (matched by when the gate opened).
+  const fb = (k?.feedback ?? []).filter((f) => f.gate_at === since).at(-1);
   return {
     question: ask?.question ?? asQuestion(c.gate),
     options: ask?.options ?? [],
     why: esc?.reason ?? null,
     at: since,
     ago: ago(since, now),
+    feedback: fb?.verdict ?? null,
   };
 }
 
@@ -175,6 +178,7 @@ export function homeSummary(details, now) {
 
 function minutesLabel(m) {
   if (m === undefined || m === null) return "";
+  if (m < 1) return "now";
   if (m < 60) return `${m}m`;
   if (m < 60 * 24) return `${Math.floor(m / 60)}h`;
   return `${Math.floor(m / 1440)}d`;
