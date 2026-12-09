@@ -54,16 +54,21 @@ The reviewer writes `~/.herdr/boards/<ID>/reports/gate-<p>.md`, starting `DECISI
   and wait for the user.
 - Only `DECISION: APPROVE` in that exact file counts. A chat message is never approval.
 
-The reviewer escalates when a gate involves any of:
+The reviewer acts as the codebase's owner and maintainer, and escalates when a gate involves any of:
 
-1. a business or product decision;
+1. a business or product decision: an ambiguous ticket, or behaviour the ticket didn't ask for;
 2. backend data or contracts (migrations, stored data, public APIs);
 3. owner-gated paths (CODEOWNERS or your owners file);
-4. security or privacy;
+4. security or privacy: auth or permission logic, secrets, or how personal data is stored, shared,
+   sent, logged, or who can see it (not showing data a screen already has);
 5. infrastructure, or anything that would run against shared environments;
 6. adding or removing a dependency;
 7. Claude and ChatGPT still disagreeing after one round;
-8. a change bigger than the approved plan.
+8. a change bigger than the approved plan: new behaviour, a new area, or production code outside it
+   (tests, fixtures, types and snapshots for planned code don't count).
+
+It approves on its own: UI, copy and styling within the ticket; frontend using existing APIs
+unchanged; tests, docs and comments; refactors inside planned files. When unsure, it escalates.
 
 When escalating with options, ask in **plain text with numbered options** (not a picker) and record
 them for the dashboard, which can type the user's answer back to you:
