@@ -20,6 +20,7 @@ spaces_before="$(~/.local/bin/herdr-app ls | jq -c '[.spaces[].name]')"
 
 out="$(bash "$DUO" acme-12 --dry-run 2>&1)"
 assert_eq "dry run exits 0" "0" "$?"
+assert_eq "Claude starts marked as a v2 ticket session (for the guard)" "yes" "$(grep -q '\"env\",\"DUO_TICKET=ACME-12\",\"claude\"' <<<"$out" && echo yes)"
 assert_eq "dry run moves the ticket to In Progress first" "yes" "$(grep -q 'linear.sh start ACME-12' <<<"$out" && echo yes)"
 assert_eq "id uppercased" "yes" "$(has x 'ACME-12' "$out")"
 assert_eq "claude gets v2 skill" "yes" "$(has x '/duo-workflow ACME-12' "$out")"

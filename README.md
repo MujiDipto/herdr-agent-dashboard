@@ -49,6 +49,15 @@ through eight phases: Intake, Setup, Plan, Build, Verify, Review, Ship, Merge.
 - **Stops:** the watch can halt Claude. Only you clear a stop.
 - **Merge:** always yours.
 
+**The guard** (`skill/duo-workflow/scripts/guard.sh`) is a Claude Code hook that only acts in
+sessions `duo` starts (it marks them with `DUO_TICKET`), so your other Claude sessions are untouched.
+In a ticket session it blocks pushes to `main`/`master`, force and delete pushes, pushes to
+read-only remotes (`DUO_READONLY_REMOTES`) and PR approvals; allows `git push` and opening the PR only
+after ChatGPT approved the push gate; asks you before any merge and anything matching
+`DUO_STAGING_PATTERN` (default: `staging`); and while ChatGPT's STOP is active, allows only reading.
+A script Claude writes and runs could still get round it: for a hard guarantee, give Claude its own
+git-host account that can push branches and open PRs but can't merge.
+
 ChatGPT runs in a Codex sandbox (`codex/duo-checker.config.toml`): no internet, no access to
 your sign-ins, and it can write only to `~/.herdr`. It decides; Claude does the work.
 
@@ -102,15 +111,17 @@ It installs:
    `~/Developer/work` (set `DUO_WORK_ROOT` to change it). The dashboard reads the same folder for
    lines changed and commits (`WORK` paths in `herdr/mods/today/main.js`).
 
-5. **Shortcuts:** merge [`docs/keys-snippet.json`](docs/keys-snippet.json) into
+5. **The guard:** merge [`docs/claude-settings-snippet.json`](docs/claude-settings-snippet.json)
+   into `~/.claude/settings.json` (keep your existing hooks).
+6. **Shortcuts:** merge [`docs/keys-snippet.json`](docs/keys-snippet.json) into
    `~/.config/herdr-app/keys.json`.
-6. **Quick wins every weekday at 8:45 (optional):** fill in and load
+7. **Quick wins every weekday at 8:45 (optional):** fill in and load
    [`docs/local.duo.quickwins.plist`](docs/local.duo.quickwins.plist). The agent
    (`skill/duo-workflow/scripts/quickwins.sh`) runs `claude -p` with only Read, Grep and Glob: it
    can't run commands, edit, push or post. It reads repos under `~/Developer/work` (`QW_ROOT`) and
    writes `~/.herdr/quickwins.json`; an unusable answer keeps the previous picks. **Refresh now**
    on the page runs it by hand.
-7. **PR status:** set `PR_HOST` (`"github"` or `"reach"`) and `PR_OWNER` at the top of
+8. **PR status:** set `PR_HOST` (`"github"` or `"reach"`) and `PR_OWNER` at the top of
    `herdr/mods/today/main.js`. The weekly goal is `WEEKLY_GOAL` there too.
 
 ## Use

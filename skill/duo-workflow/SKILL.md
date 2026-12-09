@@ -77,6 +77,11 @@ them for the dashboard, which can type the user's answer back to you:
 board.sh ask <ID> "<question>" "*<recommended option>" "<option>" ...
 ```
 
+**The guard** (`scripts/guard.sh`, a hook in sessions `duo` starts) enforces the hard limits: no
+pushes to main, no force or delete pushes, no PR approvals, push and PR only after the push gate is
+approved, merges and staging ask the user, and only reading during a STOP. If it blocks something,
+don't look for another way: tell the user what was blocked and why.
+
 ## Checkpoints, the watch, and stops
 
 - Checkpoint reviews (plan, slice, verify, final) go to the reviewer with `CHECKPOINT` requests;

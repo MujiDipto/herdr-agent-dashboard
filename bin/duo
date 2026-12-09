@@ -152,12 +152,13 @@ else
   echo "duo: linear: $("$LINEAR" start "$id" 2>&1 | tail -1 || true)"
 fi
 
-# 1. The space, with Claude.
+# 1. The space, with Claude. DUO_TICKET marks this as a v2 ticket session for the guard hook
+# (scripts/guard.sh): no pushes to main, push only after ChatGPT's push gate, honour a STOP.
 skill="/duo-workflow $id${phase:+ $phase}"
 # A made-up ticket (not in Linear) keeps its text in ticket-notes: point Claude at it.
 if [[ -f "$NOTES/$id ticket.md" ]]; then skill="$skill (not in Linear: the ticket is $NOTES/$id ticket.md)"; fi
 made="$(do_app space.new "$(jq -nc --arg n "$id" --arg f "$folder" --arg s "$skill" \
-  --arg sid "$session" '{name: $n, folder: $f, tab: $n, argv: ["claude", "--session-id", $sid, $s], focus: true}')")"
+  --arg sid "$session" --arg tk "DUO_TICKET=$id" '{name: $n, folder: $f, tab: $n, argv: ["env", $tk, "claude", "--session-id", $sid, $s], focus: true}')")"
 space="$(jq -r .space <<<"$made")"
 claude="$(jq -r .terminal <<<"$made")"
 pane="DRY"
