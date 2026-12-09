@@ -90,6 +90,7 @@ board.sh gate <ID> "<text>" | --clear    # waiting on the user / answered
 board.sh criteria <ID> add "<done means>"            # Phase 1, one per acceptance criterion
 board.sh criteria <ID> mark <n> done|now|open [note] # as the work proves each
 board.sh tests <ID> <passing> <total>    # after each test run
+board.sh pr <ID> <repo> <number>        # Phase 7, after opening the PR: the dashboard follows it
 ```
 
 ## Linear

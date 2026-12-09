@@ -19,6 +19,12 @@ export function goHome() {
   showHomeSpace();
 }
 
+// Progress: the weekly goal and today's quick wins, a page in the same place as Home.
+export function goProgress() {
+  setShared("duo.page", "progress");
+  showHomeSpace();
+}
+
 // Tickets: your Linear tickets, a page of its own in the same place as Home.
 export function goTickets() {
   setShared("duo.page", "tickets");
@@ -62,6 +68,8 @@ function statusDot(t, status) {
 function summary(e) {
   if (e.status === "stopped") return "Stopped by ChatGPT";
   if (e.status === "needs") return e.claude.text;
+  const pr = shared("duo.pr")?.[e.ticket];
+  if (pr) return pr.text;
   if (e.claude.tone === "working") return e.claude.text;
   return `ChatGPT: ${e.chatgpt.text.charAt(0).toLowerCase()}${e.chatgpt.text.slice(1)}`;
 }
@@ -113,12 +121,12 @@ function plainRow(t, id, iconName, text, active, onClick, count, countColor) {
 function usageLine(t, letter, usage) {
   const fresh = usage && Date.now() - (usage.at ?? 0) < 6 * 3600 * 1000;
   const parts = ((fresh && usage.meters) || []).map((m) => `${m.key === "week" ? "week" : m.key} ${m.pct}%`);
-  if (parts.length === 0) parts.push("no data yet");
+  if (parts.length === 0) parts.push("idle");
   return h_flex().gap(8).text_size(11.5).text_color(t.dim)
     .child(div().w(56).flex_none().text_color(t.muted).child(letter)).child(div().font_family(MONO).text_size(11).child(parts.join("  ·  ")));
 }
 
-function rail(t, groups, home, needs, onTickets) {
+function rail(t, groups, home, needs, onTickets, onProgress) {
   const cell = (id, child, on, signal, onClick, tip) => h_flex().id(id).w_full().h(36).justify_center().items_center()
     .child(h_flex().relative().w(34).h(30).rounded(8).justify_center().items_center().cursor_pointer()
       .when(on, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover)).tooltip(tip).on_click(onClick)
@@ -127,6 +135,7 @@ function rail(t, groups, home, needs, onTickets) {
   const tickets = groups.flatMap((g) => g.tickets).filter((e) => e.status !== "other");
   return v_flex().size_full().bg(t.chrome).pt(6)
     .child(cell("rail-home", icon("mods/today/home.svg", 15, home ? t.foreground : t.muted), home, needs > 0, goHome, "Home"))
+    .child(cell("rail-progress", icon("mods/today/progress.svg", 15, onProgress ? t.foreground : t.muted), onProgress, false, goProgress, "Progress"))
     .child(cell("rail-tickets", icon("mods/workspace-chrome/layers.svg", 15, onTickets ? t.foreground : t.muted), onTickets, false, goTickets, "Tickets"))
     .child(div().h(1).mx(14).my(6).bg(t.border))
     .children(tickets.map((e) => cell(`rail-${e.ticket}`,
@@ -140,14 +149,15 @@ export function renderSide(t, dash, waits, mod) {
   const groups = sidebarGroups(dash, spaces().filter((s) => s.id !== homeSpace?.id), waits);
   const onHome = Boolean(homeSpace?.active);
   const ticketsPage = onHome && shared("duo.page") === "tickets";
-  const home = onHome && !ticketsPage;
+  const progressPage = onHome && shared("duo.page") === "progress";
+  const home = onHome && !ticketsPage && !progressPage;
   const needs = dash.cards.filter((c) => waiting(c.status)).length;
   const root = div().id("side").size_full().bg(t.chrome)
     .on_size_change((size, cx) => {
       const narrow = size.width < RAIL_BELOW;
       if (narrow !== mod.narrow) { mod.narrow = narrow; cx.notify(); }
     });
-  if (mod.narrow) return root.child(rail(t, groups, home, needs, ticketsPage));
+  if (mod.narrow) return root.child(rail(t, groups, home, needs, ticketsPage, progressPage));
 
   // Home's count is what needs you (signal colour); Tickets' is your open Linear tickets.
   const homeRow = plainRow(t, "side-home", "mods/today/home.svg", "Home", home, goHome, needs > 0 ? needs : null, SIGNAL);
@@ -166,9 +176,13 @@ export function renderSide(t, dash, waits, mod) {
   const n = shared("duo.linear.open");
   const linearCount = typeof n === "number" ? n : null;
   const ticketsRow = plainRow(t, "side-tickets", "mods/workspace-chrome/layers.svg", "Tickets", ticketsPage, goTickets, linearCount, t.dim);
+  const wk = shared("duo.week.done");
+  const progressRow = plainRow(t, "side-progress", "mods/today/progress.svg", "Progress", progressPage, goProgress,
+    typeof wk === "number" ? `${wk}/10` : null, t.dim);
   const list = v_flex().id("side-list").flex_1().min_h(0).overflow_y_scroll().pt(4)
     .child(homeRow)
     .child(ticketsRow)
+    .child(progressRow)
     .children(sections)
     .child(div().mt(10).child(plainRow(t, "side-new", "mods/workspace-chrome/plus.svg", "New space", false, () => run("space.new"))));
   return root.child(v_flex().size_full()

@@ -58,5 +58,16 @@ assert_eq "no args exits 2" "2" "$?"
 bash "$DUO" ACME-12 frobnicate --dry-run >/dev/null 2>&1
 assert_eq "bad phase exits 2" "2" "$?"
 
+# resume: reopens every unfinished ticket board that has no Herdr space (dry run, --yes)
+RB="$(mktemp -d)"
+mkdir -p "$RB/ACME-21" "$RB/ACME-22" "$RB/ACME-23"
+echo '{"phase":4}' >"$RB/ACME-21/claude.json"; echo '{"phase":8}' >"$RB/ACME-22/claude.json"; echo '{"phase":2}' >"$RB/ACME-23/claude.json"
+out="$(DUO_BOARD_ROOT="$RB" bash "$DUO" resume --dry-run --yes 2>&1)"
+assert_eq "resume lists unfinished tickets" "yes" "$(grep -q 'ACME-21' <<<"$out" && grep -q 'ACME-23' <<<"$out" && echo yes)"
+assert_eq "resume skips merged (phase 8)" "no" "$(grep -q 'ACME-22' <<<"$out" && echo yes || echo no)"
+assert_eq "resume starts each in a dry run" "2" "$(grep -c 'herdr-app do space.new' <<<"$out")"
+out="$(DUO_BOARD_ROOT="$RB" bash "$DUO" resume --dry-run </dev/null 2>&1)"; code=$?
+assert_eq "resume without a terminal or --yes asks to confirm and stops" "1" "$code"
+rm -rf "$RB"
 echo "---"
 if [[ $fails -eq 0 ]]; then echo "all passed"; else echo "$fails failed"; exit 1; fi

@@ -1,0 +1,8 @@
+{
+  "layout:today": {
+    "cmd-shift-h": "today.home",
+    "cmd-shift-t": "today.tickets",
+    "cmd-shift-g": "today.progress",
+    "cmd-shift-j": "today.next"
+  }
+}

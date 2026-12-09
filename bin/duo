@@ -10,15 +10,47 @@ HC="$HOME/.local/bin/hc"
 APP="$HOME/.local/bin/herdr-app"
 SCRIPTS="$HOME/.claude/skills/duo-workflow/scripts"
 WORK_ROOT="${DUO_WORK_ROOT:-$HOME/Developer/work}"
-NOTES="$HOME/Developer/ticket-notes" # plans; the checker can't write here
+NOTES="$HOME/Developer/ticket-notes" # plans (core/platform); the checker can't write here
 BOARDS="${DUO_BOARD_ROOT:-$HOME/.herdr/boards}"
 CHECKER_ROOT="${DUO_CHECKER_ROOT:-$HOME/.herdr/checker}"
 PHASES="intake setup plan build verify review ship merge"
 
 usage() {
   echo "usage: duo <TICKET-ID> [intake|setup|plan|build|verify|review|ship|merge] [--dry-run]" >&2
+  echo "       duo resume [--yes] [--dry-run]   (reopen every unfinished ticket after a restart)" >&2
   exit 2
 }
+
+# duo resume: after Herdr or the Mac restarts, reopen every ticket board that isn't merged
+# (phase < 8) and has no Herdr space, each at the phase it reached. Asks first.
+if [[ "${1:-}" == "resume" ]]; then
+  shift
+  yes=0; pass=()
+  for a in "$@"; do
+    case "$a" in --yes) yes=1 ;; --dry-run) pass+=("--dry-run") ;; *) usage ;; esac
+  done
+  open_spaces=""
+  if [[ " ${pass[*]:-} " != *" --dry-run "* ]]; then open_spaces="$("$APP" ls | jq -r '.spaces[].name')"; fi
+  todo=()
+  for b in "$BOARDS"/*/claude.json; do
+    [[ -f "$b" ]] || continue
+    t="$(basename "$(dirname "$b")")"
+    [[ "$t" =~ ^[A-Z]+-[0-9]+$ ]] || continue
+    ph="$(jq -r '.phase // 0' "$b" 2>/dev/null || echo 0)"
+    [[ "$ph" =~ ^[0-9]+$ && "$ph" -lt 8 ]] || continue
+    if grep -qxF "$t" <<<"$open_spaces"; then continue; fi
+    todo+=("$t")
+    echo "  $t (phase $ph)"
+  done
+  if [[ ${#todo[@]} -eq 0 ]]; then echo "duo: nothing to resume."; exit 0; fi
+  if [[ $yes -eq 0 ]]; then
+    if [[ ! -t 0 ]]; then echo "duo: rerun with --yes to resume these ${#todo[@]} tickets." >&2; exit 1; fi
+    read -r -p "Resume these ${#todo[@]} tickets (opens Claude and ChatGPT for each)? [y/N] " ok
+    [[ "$ok" == "y" || "$ok" == "Y" ]] || { echo "duo: nothing resumed."; exit 1; }
+  fi
+  for t in "${todo[@]}"; do "$0" "$t" "${pass[@]+"${pass[@]}"}" || echo "duo: $t didn't start; run: duo $t" >&2; done
+  exit 0
+fi
 
 dry=0
 args=()

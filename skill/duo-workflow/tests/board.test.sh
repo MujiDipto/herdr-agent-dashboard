@@ -164,5 +164,10 @@ assert_eq "beat not logged" "$before" "$(wc -l < "$dir/events.log" | tr -d ' ')"
 assert_eq "beat still updates relay_at" "true" "$(kj '.relay_at | test("^[0-9]{4}-")')"
 bash "$BOARD" relay ACME-1 ping >/dev/null
 assert_eq "ping still logged (Claude activity on the timeline)" "$((before + 1))" "$(wc -l < "$dir/events.log" | tr -d ' ')"
+# pr: the ticket's pull request, for the dashboard's PR status
+bash "$BOARD" pr ACME-1 core 190 >/dev/null
+assert_eq "pr stored" "core 190" "$(cj '"\(.pr.repo) \(.pr.number)"')"
+bash "$BOARD" pr ACME-1 core abc >/dev/null 2>&1
+assert_eq "pr number must be a number" "2" "$?"
 echo "---"
 if [[ $fails -eq 0 ]]; then echo "all passed"; else echo "$fails failed"; exit 1; fi

@@ -15,6 +15,8 @@ if [[ "${FAKE_AUTH:-}" == "1" ]]; then echo '{"errors":[{"message":"Authenticati
 q="$(jq -r .query <<<"$body")"
 id="$(jq -r '.variables.id // ""' <<<"$body")"
 D="$(dirname "$0")"
+if [[ "$q" == *"completedAt"* ]]; then cat "$D/week.json"; exit 0; fi
+if [[ "$q" == *"description"* ]]; then cat "$D/details.json"; exit 0; fi
 if [[ "$q" == *"assignedIssues"* ]]; then cat "$D/mine.json"; exit 0; fi
 if [[ "$q" == *"issueUpdate"* ]]; then echo '{"data":{"issueUpdate":{"success":true}}}'; exit 0; fi
 if [[ "$q" == *"issue("* ]]; then

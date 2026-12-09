@@ -150,3 +150,75 @@ test("audit: unknown gate time never produces a huge 'held up' total; bad gate v
   assert.doesNotThrow(() => ticketDetail(board({ gate: 42, gate_at: iso(5) }), now));
   assert.equal(ticketDetail(board({ gate: 42, gate_at: iso(5) }), now).decision.question, "42?");
 });
+
+import { prSummary, weekLine, nextNeedsYou } from "./pages.js";
+test("prSummary: merged, closed, conflicts, CI failing, CI running, approvals, ready", () => {
+  const ok = [{ state: "completed", conclusion: "success" }];
+  assert.deepEqual(prSummary(12, { mergedAt: "2026-12-09T01:00:00Z", checks: ok }), { text: "PR #12 merged", tone: "success" });
+  assert.deepEqual(prSummary(12, { state: "closed", checks: ok }), { text: "PR #12 closed", tone: "dim" });
+  assert.equal(prSummary(12, { state: "open", conflicts: ["a.ts"], checks: ok }).text, "PR #12 has conflicts");
+  assert.deepEqual(prSummary(12, { state: "open", conflicts: [], checks: [{ conclusion: "failure" }, ...ok] }), { text: "PR #12 · CI failing", tone: "needs" });
+  assert.equal(prSummary(12, { state: "open", conflicts: [], checks: [{ state: "in_progress", conclusion: null }] }).text, "PR #12 · CI running");
+  assert.equal(prSummary(12, { state: "open", conflicts: [], checks: ok, approvalsMissing: 1, approvalsCounted: 1, approvalsRequired: 2 }).text, "PR #12 · CI passing · approvals 1/2");
+  assert.deepEqual(prSummary(12, { state: "open", conflicts: [], checks: ok, approvalsMissing: 0 }), { text: "PR #12 · ready to merge", tone: "success" });
+  assert.equal(prSummary(12, null), null);
+});
+
+test("weekLine: progress toward the weekly goal", () => {
+  assert.equal(weekLine({ done: 4, review: 3 }, 10), "4 of 10 done this week · 3 in review");
+  assert.equal(weekLine({ done: 0, review: 0 }, 10), "0 of 10 done this week");
+  assert.equal(weekLine(null, 10), null);
+});
+
+test("nextNeedsYou: the first thing waiting (stops first, then oldest), as a space id", () => {
+  const view = { attention: [{ ticket: "B" }, { ticket: "A" }], cards: [{ ticket: "A", spaceId: "sa" }, { ticket: "B", spaceId: "sb" }] };
+  assert.equal(nextNeedsYou(view), "sb");
+  assert.equal(nextNeedsYou({ attention: [], cards: [] }), null);
+});
+
+import { progressModel } from "./pages.js";
+test("progressModel: this week, per day, last weeks, best week, pace", () => {
+  const monday = "2026-12-06T14:00:00Z"; // Mon 7 Dec 00:00 at UTC+10
+  const data = { monday, review: 3, completed: [
+    "2026-12-07T02:00:00Z",                           // this Monday
+    "2026-12-02T01:00:00Z", "2026-12-03T01:00:00Z", // last week: 2
+    "2026-11-26T01:00:00Z", "2026-11-26T03:00:00Z", "2026-11-27T01:00:00Z", // 2 weeks ago: 3
+    "2026-11-20T01:00:00Z", "2026-11-20T02:00:00Z",                         // 3 weeks ago: 2
+  ] };
+  const now = new Date("2026-12-09T00:30:00Z"); // Wed 9 Dec, 10:30 at UTC+10
+  const p = progressModel(data, now, 10);
+  assert.equal(p.done, 1);
+  assert.equal(p.review, 3);
+  assert.equal(p.toGo, 9);
+  assert.deepEqual(p.perDay, [1, 0, 0, 0, 0]);
+  assert.equal(p.todayIndex, 2);
+  assert.equal(p.workdaysLeft, 3);
+  assert.equal(p.perDayNeeded, 3);
+  assert.deepEqual(p.weeks, [2, 3, 2, 1]);
+  assert.equal(p.best, 3);
+});
+
+test("progressModel: goal reached, and no data", () => {
+  const monday = "2026-12-06T14:00:00Z";
+  const completed = Array.from({ length: 11 }, () => "2026-12-07T02:00:00Z");
+  const p = progressModel({ monday, review: 0, completed }, new Date("2026-12-09T00:30:00Z"), 10);
+  assert.equal(p.toGo, 0);
+  assert.equal(p.perDayNeeded, 0);
+  assert.equal(progressModel(null, new Date(), 10), null);
+});
+
+import { fromGitHub } from "./pages.js";
+test("fromGitHub: gh pr view JSON maps onto the same PR summary", () => {
+  const gh = { state: "OPEN", mergeable: "MERGEABLE", reviewDecision: "REVIEW_REQUIRED", mergedAt: null, url: "u",
+    statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }, { status: "IN_PROGRESS", conclusion: "" }] };
+  assert.equal(prSummary(7, fromGitHub(gh)).text, "PR #7 · CI running");
+  gh.statusCheckRollup = [{ status: "COMPLETED", conclusion: "FAILURE" }];
+  assert.equal(prSummary(7, fromGitHub(gh)).text, "PR #7 · CI failing");
+  gh.statusCheckRollup = [{ status: "COMPLETED", conclusion: "SUCCESS" }];
+  assert.equal(prSummary(7, fromGitHub(gh)).text, "PR #7 · CI passing · approvals 0/1");
+  gh.reviewDecision = "APPROVED";
+  assert.equal(prSummary(7, fromGitHub(gh)).text, "PR #7 · ready to merge");
+  assert.equal(prSummary(7, fromGitHub({ ...gh, mergeable: "CONFLICTING" })).text, "PR #7 has conflicts");
+  assert.equal(prSummary(7, fromGitHub({ ...gh, state: "MERGED", mergedAt: "2026-12-09T00:00:00Z" })).text, "PR #7 merged");
+  assert.equal(fromGitHub(null), null);
+});

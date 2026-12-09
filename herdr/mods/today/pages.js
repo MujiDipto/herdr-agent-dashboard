@@ -218,3 +218,83 @@ export function phaseLabel(phase, short = false) {
   if (short || !phase.name) return `Phase ${n}/8`;
   return `Phase ${n}/8 · ${phase.name}`;
 }
+
+const FAILED = new Set(["failure", "cancelled", "timed_out", "action_required", "startup_failure"]);
+
+/** prSummary(number, reachChecksJson) -> { text, tone } | null: one line on where the PR stands. */
+export function prSummary(n, pr) {
+  if (!pr) return null;
+  if (pr.mergedAt) return { text: `PR #${n} merged`, tone: "success" };
+  if (pr.state === "closed") return { text: `PR #${n} closed`, tone: "dim" };
+  if ((pr.conflicts ?? []).length > 0) return { text: `PR #${n} has conflicts`, tone: "needs" };
+  const checks = pr.checks ?? [];
+  if (checks.some((c) => FAILED.has(c.conclusion))) return { text: `PR #${n} · CI failing`, tone: "needs" };
+  if (checks.some((c) => !c.conclusion)) return { text: `PR #${n} · CI running`, tone: "muted" };
+  if ((pr.approvalsMissing ?? 0) > 0) {
+    return { text: `PR #${n} · CI passing · approvals ${pr.approvalsCounted ?? 0}/${pr.approvalsRequired ?? "?"}`, tone: "muted" };
+  }
+  return { text: `PR #${n} · ready to merge`, tone: "success" };
+}
+
+/** "4 of 10 done this week · 3 in review" */
+export function weekLine(week, goal) {
+  if (!week) return null;
+  let line = `${week.done} of ${goal} done this week`;
+  if (week.review > 0) line += ` · ${week.review} in review`;
+  return line;
+}
+
+/** The space of the first thing waiting on the user (the attention list is already ordered). */
+export function nextNeedsYou(view) {
+  const first = view.attention[0];
+  if (!first) return null;
+  return view.cards.find((c) => c.ticket === first.ticket)?.spaceId ?? null;
+}
+
+const DAY_MS = 86400000;
+
+/** progressModel({monday, completed[], review}, now, goal): this week's numbers for the Progress page.
+ *  `monday` is this week's Monday 00:00 local, as an instant; weeks are 7-day steps from it. */
+export function progressModel(data, now, goal) {
+  if (!data?.monday) return null;
+  const monday = Date.parse(data.monday);
+  if (Number.isNaN(monday)) return null;
+  const times = (data.completed ?? []).map((x) => Date.parse(x)).filter((t) => !Number.isNaN(t));
+  const weekOf = (t) => Math.floor((t - monday) / (7 * DAY_MS)); // 0 = this week, -1 = last week …
+  const done = times.filter((t) => weekOf(t) === 0).length;
+  const perDay = [0, 0, 0, 0, 0];
+  for (const t of times) {
+    const d = Math.floor((t - monday) / DAY_MS);
+    if (d >= 0 && d < 5) perDay[d] += 1;
+  }
+  const todayIndex = Math.floor((now.getTime() - monday) / DAY_MS);
+  const workdaysLeft = Math.max(0, 5 - Math.max(0, todayIndex));
+  const toGo = Math.max(0, goal - done);
+  let perDayNeeded = 0;
+  if (toGo > 0 && workdaysLeft > 0) perDayNeeded = Math.ceil(toGo / workdaysLeft);
+  const count = (w) => times.filter((t) => weekOf(t) === w).length;
+  const weeks = [count(-3), count(-2), count(-1), done];
+  let best = 0;
+  for (let w = -7; w <= -1; w++) best = Math.max(best, count(w));
+  return { done, review: data.review ?? 0, goal, toGo, perDay, todayIndex, workdaysLeft, perDayNeeded, weeks, best };
+}
+
+/** GitHub's `gh pr view --json state,mergeable,reviewDecision,statusCheckRollup,mergedAt,url`
+ *  in the shape prSummary reads (the Reach shape). */
+export function fromGitHub(gh) {
+  if (!gh) return null;
+  const checks = (gh.statusCheckRollup ?? []).map((c) => {
+    let conclusion = String(c.conclusion ?? c.state ?? "").toLowerCase() || null;
+    if (c.status && c.status !== "COMPLETED") conclusion = null;
+    if (conclusion === "error") conclusion = "failure";
+    return { conclusion };
+  });
+  let state = "open";
+  if (gh.state === "CLOSED") state = "closed";
+  const approved = gh.reviewDecision === "APPROVED" || !gh.reviewDecision;
+  return {
+    state, mergedAt: gh.mergedAt ?? null, url: gh.url ?? null, checks,
+    conflicts: gh.mergeable === "CONFLICTING" ? ["conflict"] : [],
+    approvalsMissing: approved ? 0 : 1, approvalsCounted: approved ? 1 : 0, approvalsRequired: 1,
+  };
+}

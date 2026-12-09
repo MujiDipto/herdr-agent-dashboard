@@ -15,6 +15,7 @@ usage: board.sh <command> <TICKET-ID> [args]
   Claude:  init <ID> <title> | title <ID> <title> | session <ID> <transcript-path> | phase <ID> <1-8> <name> | gate <ID> <text>|--clear | clear-stop <ID>
            ask <ID> <question> <option>... (a leading * marks the recommended option; cleared with the gate)
            criteria <ID> add <text> | criteria <ID> mark <n> done|now|open [note] | tests <ID> <pass> <total>
+           pr <ID> <repo> <number> (the ticket's pull request, after Ship opens it)
   Checker: state <ID> watching|reviewing|idle | model <ID> <name> | watch <ID> watching|idle
   Relay:   relay <ID> beat|ping
            verdict <ID> <phase> <n> PASS|CONCERNS|STOP|SKIPPED <report-path>
@@ -112,6 +113,9 @@ case "$cmd" in
   tests)
     [[ $# -eq 2 && "$1" =~ ^[0-9]+$ && "$2" =~ ^[0-9]+$ ]] || usage
     update "$claude" '.tests = {pass: ($p | tonumber), total: ($n | tonumber), at: $now}' --arg p "$1" --arg n "$2" ;;
+  pr)
+    [[ $# -eq 2 && "$2" =~ ^[0-9]+$ ]] || usage
+    update "$claude" '.pr = {repo: $r, number: ($n | tonumber), at: $now}' --arg r "$1" --arg n "$2" ;;
   clear-stop)
     [[ $# -eq 0 ]] || usage
     update "$claude" '.stop_cleared_at = $now'

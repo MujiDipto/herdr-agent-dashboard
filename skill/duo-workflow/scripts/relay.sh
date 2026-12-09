@@ -12,7 +12,7 @@
 #      DUO_BOARD_DIR (board folder: checker.json, sessions), DUO_WORKTREE_GLOB (the ticket's worktrees),
 #      DUO_NOTIFY (notifier, default osascript: macOS notifications for new stops and gates),
 #      DUO_LOG_CMD (ticket-log.sh: rebuilds the ticket's master log), DUO_LSOF (lsof),
-#      DUO_RELAY_POLL (seconds between checks, default 5),
+#      DUO_REMIND (remind.sh: nudges for gates left waiting), DUO_RELAY_POLL (seconds between checks, default 5),
 #      DUO_RELAY_LOG (log file; default ~/.herdr/checker/$DUO_TICKET/relay.log).
 set -euo pipefail
 
@@ -26,6 +26,7 @@ WORKTREE_GLOB="${DUO_WORKTREE_GLOB:-}"
 NOTIFY="${DUO_NOTIFY:-osascript}"
 LOG_CMD="${DUO_LOG_CMD:-$HOME/.claude/skills/duo-workflow/scripts/ticket-log.sh}"
 LSOF="${DUO_LSOF:-lsof}"
+REMIND="${DUO_REMIND:-$(dirname "$0")/remind.sh}"
 BEAT_EVERY=60
 LOG_EVERY=300
 
@@ -82,6 +83,8 @@ alert_check() {
     notify "${TICKET}: Claude is waiting on you" "$(jq -r '.gate // ""' "$BOARD_DIR/claude.json" 2>/dev/null)"
   fi
   last_gate_at="$gate_at"
+  # A gate left waiting: nudge again after an hour and at the end of the day (remind.sh).
+  if [[ -n "$TICKET" ]]; then DUO_NOTIFY="$NOTIFY" "$REMIND" "$BOARD_DIR" "$TICKET" || log "remind failed"; fi
 }
 
 # The master log (ticket-notes/<ID> log/) is rebuilt every 5 minutes and when Claude ends.

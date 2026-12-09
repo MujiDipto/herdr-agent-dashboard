@@ -4,13 +4,13 @@
 # In Progress when work starts. The only write is that state change, and only from Triage,
 # Backlog or Todo. The API key comes from the macOS Keychain (service linear-api-key) and is
 # never printed or written anywhere.
-# Usage: linear.sh mine | issue <ID> | start <ID>
+# Usage: linear.sh mine | week | progress | details | issue <ID> | start <ID>
 set -euo pipefail
 
 API="${LINEAR_API:-https://api.linear.app/graphql}"
 CURL="${LINEAR_CURL:-curl}"
 
-usage() { echo "usage: linear.sh mine | issue <ID> | start <ID>" >&2; exit 2; }
+usage() { echo "usage: linear.sh mine | week | progress | details | issue <ID> | start <ID>" >&2; exit 2; }
 
 key() {
   if [[ -n "${LINEAR_KEY:-}" ]]; then printf '%s' "$LINEAR_KEY"; return; fi
@@ -36,6 +36,14 @@ gql() {
   printf '%s' "$out"
 }
 
+# monday_iso <weeks-back>: Monday 00:00 local time, that many weeks ago, as UTC ISO.
+monday_iso() {
+  local days_back monday
+  days_back=$(( ($(date +%u) + 6) % 7 + 7 * $1 ))
+  monday="$(date -v-"${days_back}"d -v0H -v0M -v0S +%s 2>/dev/null || date -d "$(date -d "-${days_back} days" +%F) 00:00" +%s)"
+  date -u -r "$monday" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$monday" +%Y-%m-%dT%H:%M:%SZ
+}
+
 cmd="${1:-}"
 case "$cmd" in
   mine)
@@ -53,6 +61,44 @@ case "$cmd" in
           team: .team.key, project: (.project.name // null), cycle: (.cycle.number // null),
           labels: ((.labels.nodes // []) | map({name, color}))})
       | sort_by(.updatedAt) | reverse | sort_by(if .priority == 0 then 9 else .priority end)' <<<"$out" ;;
+  week)
+    # This week's throughput: tickets done since Monday 00:00 local, and in review right now.
+    [[ $# -eq 1 ]] || usage
+    since="$(monday_iso 0)"
+    out="$(gql 'query($since: DateTimeOrDuration!) { viewer {
+      done: assignedIssues(first: 100, filter: {completedAt: {gte: $since}}) { nodes { identifier } }
+      review: assignedIssues(first: 100, filter: {state: {name: {eq: "In Review"}}}) { nodes { identifier } } } }' --arg since "$since")"
+    if [[ "$(jq -r '.data.viewer.done.nodes | type' <<<"$out")" != "array" ]]; then
+      echo "linear.sh: $(jq -r '[.errors[]?.message] | join("; ")' <<<"$out")" >&2
+      exit 1
+    fi
+    jq -c --arg since "$since" '{done: (.data.viewer.done.nodes | length), review: (.data.viewer.review.nodes | length), since: $since}' <<<"$out" ;;
+  progress)
+    # For the Progress page: when each of your tickets was completed over the last 8 weeks
+    # (the page buckets them by day and week), and how many are in review now.
+    [[ $# -eq 1 ]] || usage
+    since="$(monday_iso 7)"
+    out="$(gql 'query($since: DateTimeOrDuration!) { viewer {
+      done: assignedIssues(first: 250, filter: {completedAt: {gte: $since}}) { nodes { identifier completedAt } }
+      review: assignedIssues(first: 100, filter: {state: {name: {eq: "In Review"}}}) { nodes { identifier } } } }' --arg since "$since")"
+    if [[ "$(jq -r '.data.viewer.done.nodes | type' <<<"$out")" != "array" ]]; then
+      echo "linear.sh: $(jq -r '[.errors[]?.message] | join("; ")' <<<"$out")" >&2
+      exit 1
+    fi
+    jq -c --arg since "$since" --arg monday "$(monday_iso 0)" '{since: $since, monday: $monday,
+      completed: [.data.viewer.done.nodes[].completedAt], review: (.data.viewer.review.nodes | length)}' <<<"$out" ;;
+  details)
+    # Every open ticket assigned to you, backlog included, with its description (one line, capped).
+    [[ $# -eq 1 ]] || usage
+    out="$(gql 'query { viewer { assignedIssues(first: 100, filter: {state: {type: {in: ["triage","backlog","unstarted","started"]}}}) {
+      nodes { identifier title url priorityLabel estimate state { name type } project { name } description } } } }')"
+    if [[ "$(jq -r '.data.viewer.assignedIssues.nodes | type' <<<"$out")" != "array" ]]; then
+      echo "linear.sh: $(jq -r '[.errors[]?.message] | join("; ")' <<<"$out")" >&2
+      exit 1
+    fi
+    jq -c '.data.viewer.assignedIssues.nodes | map({id: .identifier, title, url, priorityLabel, estimate, state: .state.name,
+      stateType: .state.type, project: (.project.name // null),
+      description: (if .description == null then null else (.description | gsub("\\s+"; " ") | .[0:1500]) end)})' <<<"$out" ;;
   issue | start)
     [[ $# -eq 2 && "$2" =~ ^[A-Z]+-[0-9]+$ ]] || usage
     id="$2"

@@ -47,5 +47,16 @@ rm -f "$FAKE_ARGS" "$FAKE_STDIN"; unset FAKE_ARGS FAKE_STDIN
 out="$(FAKE_AUTH=1 bash "$L" start ACME-2 2>&1)"; code=$?
 assert_eq "auth failure on start exits 1" "1" "$code"
 assert_eq "auth failure says so" "yes" "$(grep -q 'Authentication required' <<<"$out" && echo yes)"
+# week: done since Monday (local) and in review now
+out="$(bash "$L" week)"
+assert_eq "week counts" "3 2" "$(jq -r '"\(.done) \(.review)"' <<<"$out")"
+assert_eq "week asks from Monday" "yes" "$(FAKE_LOG="$FAKE_LOG" bash "$L" week >/dev/null; grep completedAt "$FAKE_LOG" | jq -r '.variables.since' | grep -qE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' && echo yes)"
+# progress: completion times for the last 8 weeks (the page buckets them), and in review now
+out="$(bash "$L" progress)"
+assert_eq "progress lists completion times" "3" "$(jq -r '.completed | length' <<<"$out")"
+assert_eq "progress has in review and this Monday" "2 yes" "$(jq -r '"\(.review) \(.monday | test("^[0-9]{4}-") | if . then "yes" else "no" end)"' <<<"$out")"
+# details: every open ticket with its description, for the quick-wins agent
+out="$(bash "$L" details)"
+assert_eq "details: tickets with descriptions" "2|Change the label text. Only the settings page.|" "$(jq -r '"\(length)|\(.[0].description)|\(.[1].description // "")"' <<<"$out")"
 echo "---"
 if [[ $fails -eq 0 ]]; then echo "all passed"; else echo "$fails failed"; exit 1; fi

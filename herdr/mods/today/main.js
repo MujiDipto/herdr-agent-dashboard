@@ -8,13 +8,13 @@
 // The same mod draws the sidebar's lists (props {part: "side"}, side.js).
 // Reads Herdr's spaces/agents/terminals and the duo boards in ~/.herdr/boards/<ID>/.
 
-import { View, div } from "gpui-kit";
+import { View, div, PathBuilder, Background } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { spaces, agents, terminals, theme, home, readTextFile, watchFolder, notify, run, exec, hc, shared, setShared, props, nextCommand, layout } from "herdr";
 import * as fs from "fs/promises";
 import { dashboard } from "./model.js";
-import { lanes, ticketDetail, homeSummary, homeSpaceOf, myTickets, phaseLabel } from "./pages.js";
-import { renderSide, goHome, goTickets } from "./side.js";
+import { lanes, ticketDetail, homeSummary, homeSpaceOf, myTickets, phaseLabel, prSummary, nextNeedsYou, progressModel, fromGitHub } from "./pages.js";
+import { renderSide, goHome, goTickets, goProgress } from "./side.js";
 
 const MONO = "Geist Mono";
 export const SIGNAL = "#e9a94b";
@@ -23,6 +23,10 @@ const WINDOW_MIN = 120;
 const STRIP_H = 44;
 const COCKPIT_H = 248;
 const LINEAR_EVERY_MS = 5 * 60000;
+const WEEKLY_GOAL = 10; // merged tickets a week
+// Where pull requests live, for PR status after Ship: "reach" (reach pr checks) or "github" (gh pr view).
+const PR_HOST = "github";
+const PR_OWNER = "your-org"; // the Reach space or GitHub owner the repos belong to
 const WORK_BLOCKS = ["tabs", "work-body", "work-bottom"];
 const LABEL_W = 210;
 const NEXT_W = 240;
@@ -72,6 +76,13 @@ function agoText(at) {
   return `${Math.floor(m / 1440)}d ago`;
 }
 
+// PR tones: amber when it needs action (CI failing, conflicts), bright when ready, grey otherwise.
+function prColor(t, tone) {
+  if (tone === "needs") return SIGNAL;
+  if (tone === "success") return t.foreground;
+  return t.muted;
+}
+
 function cockpitLine(card, d) {
   if (card.status === "stopped") return "Stopped by ChatGPT. Read its report, then give Claude your go.";
   if (d.decision?.why) return `Waiting on you. ChatGPT escalated: ${d.decision.why}`;
@@ -115,7 +126,11 @@ export default class Today extends View {
     this.loaded = false; // nothing is toasted or resized until the boards have been read once
     this.shape = null;
     this.linear = { list: null, error: null };
-    this.issues = {}; // ticket -> { data, at }
+    this.issues = {}; // ticket -> Linear data
+    this.prs = {}; // ticket -> { text, tone, url }
+    this.progressData = null;
+    this.quickwins = null;
+    this.refreshingWins = false;
     this.starting = {};
     this.showBacklog = false;
     cx.spawn(async (cx) => {
@@ -138,6 +153,8 @@ export default class Today extends View {
         const c = await nextCommand();
         if (c === "home") goHome();
         if (c === "tickets") goTickets();
+        if (c === "progress") goProgress();
+        if (c === "next" && this.part === "top") this.jumpToNext(); // one copy answers, or it toasts twice
         cx.notify();
       }
     });
@@ -208,6 +225,64 @@ export default class Today extends View {
     cx.notify();
   }
 
+  // ⌘⇧J: the oldest thing waiting on you (stops first).
+  jumpToNext() {
+    const view = dashboard({ spaces: spaces(), agents: agents(), terminals: terminals(), boards: this.boards }, new Date());
+    const id = nextNeedsYou(view);
+    if (!id) {
+      notify({ title: "Nothing is waiting on you", body: "Every ticket is moving on its own.", level: "info" });
+      return;
+    }
+    setShared("duo.page", "home");
+    run("space.select", { id });
+  }
+
+  // Each ticket's pull request, once Ship has recorded it (board.sh pr): read-only Reach checks.
+  async loadPRs() {
+    const prs = {};
+    for (const [ticket, texts] of Object.entries(this.boards)) {
+      let pr = null;
+      try { pr = JSON.parse(texts?.claude ?? "{}").pr ?? null; } catch { pr = null; }
+      if (!pr?.repo || !pr?.number) continue;
+      let r = null;
+      if (PR_HOST === "github") {
+        r = await exec("gh", ["pr", "view", String(pr.number), "-R", `${PR_OWNER}/${pr.repo}`, "--json",
+          "state,mergeable,reviewDecision,statusCheckRollup,mergedAt,url"], { timeout: 30000 }).catch(() => null);
+      } else {
+        r = await exec("reach", ["pr", "checks", String(pr.number), "-R", `${PR_OWNER}/${pr.repo}`, "--json",
+          "state,mergeable,conflicts,approvalsCounted,approvalsRequired,approvalsMissing,checks,mergedAt,url"], { timeout: 30000 }).catch(() => null);
+      }
+      let data = null;
+      if (r && r.stdout) { try { data = JSON.parse(r.stdout); } catch { data = null; } }
+      if (data && PR_HOST === "github") data = fromGitHub(data);
+      const s = prSummary(pr.number, data);
+      if (s) prs[ticket] = { ...s, url: data?.url ?? null };
+    }
+    this.prs = prs;
+    // The sidebar is another copy of this mod: share the one-liners (only on change).
+    const brief = Object.fromEntries(Object.entries(prs).map(([k, v]) => [k, { text: v.text, tone: v.tone }]));
+    if (JSON.stringify(shared("duo.pr") ?? {}) !== JSON.stringify(brief)) setShared("duo.pr", brief);
+  }
+
+  async loadQuickWins() {
+    const text = await readTextFile(`${home()}/.herdr/quickwins.json`).catch(() => null);
+    try { this.quickwins = JSON.parse(text ?? "null"); } catch { this.quickwins = null; }
+  }
+
+  // "Refresh now": the same read-only agent the 8:45 schedule runs (takes a few minutes).
+  refreshWins(cx) {
+    if (this.refreshingWins) return;
+    this.refreshingWins = true;
+    cx.notify();
+    cx.spawn(async (cx) => {
+      const r = await exec(`${home()}/.claude/skills/duo-workflow/scripts/quickwins.sh`, [], { timeout: 600000 }).catch(() => null);
+      this.refreshingWins = false;
+      if (!r || r.code !== 0) notify({ title: "Quick wins didn't refresh", body: (r?.stderr || "the agent failed").slice(-200), level: "warning" });
+      await this.loadQuickWins();
+      cx.notify();
+    });
+  }
+
   linearScript() {
     return `${home()}/.claude/skills/duo-workflow/scripts/linear.sh`;
   }
@@ -237,6 +312,13 @@ export default class Today extends View {
     } else {
       this.linear = { list: this.linear.list, error: (r?.stderr || "Linear unavailable").replace(/^linear\.sh: /, "").trim() };
     }
+    const pg = await exec(this.linearScript(), ["progress"], { timeout: 30000 }).catch(() => null);
+    if (pg && pg.code === 0) { try { this.progressData = JSON.parse(pg.stdout); } catch { this.progressData = null; } }
+    // The sidebar's Progress count (another copy of this mod), only on change.
+    const pm = progressModel(this.progressData, new Date(), WEEKLY_GOAL);
+    if (pm && shared("duo.week.done") !== pm.done) setShared("duo.week.done", pm.done);
+    await this.loadQuickWins();
+    await this.loadPRs();
     // Each running ticket's Linear side, for its page (made-up tickets just come back empty).
     for (const s of spaces().filter((x) => TICKET.test(x.name))) {
       const one = await exec(this.linearScript(), ["issue", s.name], { timeout: 30000 }).catch(() => null);
@@ -456,6 +538,8 @@ export default class Today extends View {
 
     const d = this.details[card.ticket]?.decision;
     let next = div().text_size(12).text_color(t.muted).truncate().child(card.claude.text);
+    const pr = this.prs[card.ticket];
+    if (pr) next = div().text_size(12).text_color(prColor(t, pr.tone)).truncate().child(pr.text);
     if (d) next = div().text_size(12).text_color(t.foreground).truncate().child(d.question);
     return h_flex().id(`lane-${card.ticket}`).h(64).items_center().border_t_1().border_color(t.border).cursor_pointer()
       .hover((s) => s.bg(t.hover))
@@ -497,6 +581,152 @@ export default class Today extends View {
         .child(div().w(NEXT_W).flex_none()))
       .children(cards.map((c) => this.lane(t, c, lanes(this.boards[c.ticket]?.events, now, WINDOW_MIN), trackW)))
       .child(this.legend(t));
+  }
+
+  // ---------- Progress ----------
+
+  // The goal ring: track, the in-review arc (soft), and the done arc (gold gradient).
+  ring(t, p, size) {
+    const W = 16;
+    const r = (size - W) / 2;
+    const c = size / 2;
+    const at = (f) => {
+      const a = -Math.PI / 2 + 2 * Math.PI * Math.min(Math.max(f, 0), 0.9999);
+      return [c + r * Math.cos(a), c + r * Math.sin(a)];
+    };
+    const arc = (f0, f1) => {
+      const [x0, y0] = at(f0);
+      const [x1, y1] = at(f1);
+      return PathBuilder.stroke(W).move_to(x0, y0).arc_to(r, r, 0, f1 - f0 > 0.5, true, x1, y1).build();
+    };
+    const doneF = Math.min(1, p.done / p.goal);
+    const landF = Math.min(1, (p.done + p.review) / p.goal);
+    const paint = (path, bg) => globalThis.window.paint_path(path, bg).absolute().top(0).left(0).size_full();
+    const box = div().relative().flex_none().w(size).h(size)
+      .child(paint(arc(0, 0.5), t.raised)).child(paint(arc(0.5, 0.9999), t.raised));
+    if (landF > doneF) box.child(paint(arc(doneF, landF), "#4a3d26"));
+    if (doneF > 0) box.child(paint(arc(0, doneF), Background.linear_gradient(135, "#f6d08a", SIGNAL)));
+    return box.child(v_flex().absolute().top(0).left(0).size_full().items_center().justify_center()
+      .child(div().text_size(60).font_weight(600).text_color(t.foreground).child(String(p.done)))
+      .child(div().text_size(13).text_color(t.muted).child(`of ${p.goal} this week`)));
+  }
+
+  headline(t, p) {
+    const big = (parts) => h_flex().flex_wrap().text_size(30).font_weight(500).text_color(t.foreground).children(parts);
+    const span = (s, color) => div().text_color(color ?? t.foreground).child(s);
+    if (p.toGo === 0) return big([span(`Goal hit. ${p.done} done this week.`, SIGNAL)]);
+    if (p.workdaysLeft === 0) return big([span(`${p.done} of ${p.goal} this week. `), span("Rest up.", t.muted)]);
+    return big([span(`${p.toGo} to go. That's about\u00a0`), span(`${p.perDayNeeded} a day`, SIGNAL), span(".")]);
+  }
+
+  weekBars(t, p) {
+    const names = ["M", "T", "W", "T", "F"];
+    const top = Math.max(2, ...p.perDay);
+    return v_flex().gap(6)
+      .child(div().text_size(11.5).text_color(t.dim).child("This week"))
+      .child(h_flex().h(60).gap(14).items_end().children(p.perDay.map((n, i) => {
+        const h = Math.max(4, Math.round((52 * n) / top));
+        let bar = div().w(30).h(h).rounded(4).bg(t.raised);
+        if (n > 0) bar = div().w(30).h(h).rounded(4).bg(SIGNAL);
+        if (n === 0 && i === p.todayIndex) bar = div().w(30).h(4).rounded(2).bg(t.input).border_1().border_color(SIGNAL);
+        return v_flex().items_center().gap(4).child(bar)
+          .child(div().font_family(MONO).text_size(10).text_color(i === p.todayIndex ? t.foreground : t.dim).child(names[i]));
+      })));
+  }
+
+  weeksBars(t, p) {
+    return v_flex().gap(6)
+      .child(h_flex().gap(8).child(div().text_size(11.5).text_color(t.dim).child("Last 4 weeks"))
+        .child(div().text_size(11).text_color(SIGNAL).child(`goal ${p.goal}`)))
+      .child(div().relative().h(60).w(220)
+        .child(div().absolute().left(0).top(0).w(220).h(1).bg(`${SIGNAL}66`))
+        .child(h_flex().absolute().left(0).bottom(0).h(56).gap(18).items_end().children(p.weeks.map((n, i) => {
+          const last = i === p.weeks.length - 1;
+          const h = Math.max(4, Math.round((52 * Math.min(n, p.goal)) / p.goal));
+          return v_flex().items_center().gap(4)
+            .child(div().w(36).h(h).rounded(4).bg(last ? SIGNAL : t.input))
+            .child(div().font_family(MONO).text_size(10).text_color(last ? t.foreground : t.dim).child(last ? `${n}+` : String(n)));
+        }))));
+  }
+
+  winCard(t, w, view) {
+    const running = spaces().find((s) => s.name === w.id);
+    const x = { id: w.id, title: w.title, url: w.url, state: "Todo", stateType: "unstarted", spaceId: running?.id ?? null };
+    let action = "Start";
+    if (x.spaceId) action = "Open";
+    if (this.starting[x.id]) action = "Starting…";
+    const chip = (s, good) => div().flex_none().px(7).py(1).rounded(5).bg(good ? "#173323" : t.raised)
+      .font_family(MONO).text_size(11).text_color(good ? "#6fdc9d" : t.muted).child(s);
+    const quick = /30 min|1 h/.test(w.size ?? "");
+    // Fixed-height rows (two lines each) so cards line up; the card grows to fit with even padding.
+    return v_flex().id(`win-${w.id}`).flex_1().min_w(0).px(18).pt(16).pb(16).gap(10).rounded(12).bg(t.surface).border_1().border_color(t.border)
+      .child(h_flex().gap(6).items_center()
+        .child(div().font_family(MONO).text_size(11.5).text_color(t.dim).child(w.id)).child(div().flex_1())
+        .child(chip(w.size ?? "?", quick)).child(chip(`${w.files ?? "?"} file${w.files === 1 ? "" : "s"}`, false)))
+      .child(div().flex_none().w_full().h(44).overflow_hidden().whitespace_normal().text_size(14).font_weight(500).text_color(t.foreground).child(w.title))
+      .child(div().flex_none().w_full().h(38).overflow_hidden().whitespace_normal().text_size(12).text_color(t.muted).child(String(w.why ?? "").replace(/`/g, "")))
+      .child(div().flex_none().h(4))
+      .when(this.confirming === x.id, (el) => el.child(this.confirmRow(t, x)))
+      .when(this.confirming !== x.id, (el) => el.child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(w.area ?? ""))
+        .child(div().id(`win-go-${x.id}`).flex_none().px(12).h(24).rounded(6).flex().items_center().text_size(12).font_weight(500)
+          .when(action === "Start", (b) => b.bg(t.foreground).text_color(t.canvas))
+          .when(action !== "Start", (b) => b.border_1().border_color(t.input).text_color(t.foreground))
+          .when(!this.starting[x.id], (b) => b.cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => {
+            if (x.spaceId) { setShared("duo.page", "home"); run("space.select", { id: x.spaceId }); }
+            else this.askToStart(x.id, cx);
+          }))
+          .child(action))));
+  }
+
+  progressPage(t, view) {
+    const p = progressModel(this.progressData, new Date(), WEEKLY_GOAL);
+    const DAYS_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const today = DAYS_LONG[new Date().getDay()];
+    let top = div().text_size(13).text_color(t.dim).child(this.linear.error ?? "Reading your week from Linear…");
+    if (p) {
+      let left = `${p.workdaysLeft} working day${p.workdaysLeft === 1 ? "" : "s"} left`;
+      if (p.workdaysLeft === 0) left = "the weekend";
+      let sub = `Your ${p.review} in review would take you to ${p.done + p.review} the moment they merge.`;
+      if (p.review === 0) sub = "Nothing in review yet: the quick wins below are the fastest way up.";
+      top = h_flex().gap(44).items_center()
+        .child(this.ring(t, p, 230))
+        .child(v_flex().flex_1().min_w(0).gap(20)
+          .child(v_flex().gap(6)
+            .child(div().text_size(12).text_color(t.dim).child(`${today} · ${left}`))
+            .child(this.headline(t, p))
+            .child(div().text_size(14).text_color(t.muted).child(sub)))
+          .child(h_flex().gap(36).items_end()
+            .child(this.weekBars(t, p))
+            .child(this.weeksBars(t, p))
+            .child(v_flex().px(16).py(12).rounded(12).bg(t.surface).border_1().border_color(t.border)
+              .child(div().text_size(11.5).text_color(t.dim).child("Best week"))
+              .child(div().text_size(24).font_weight(600).text_color(t.foreground).child(String(p.best)))
+              .child(div().text_size(11.5).text_color(t.dim).child(p.done > p.best ? "new record" : `beat it: ${Math.max(0, p.best + 1 - p.done)} more`)))));
+    }
+    const wins = this.quickwins?.picks ?? [];
+    let when = "";
+    if (this.quickwins?.generated_at) {
+      const d = new Date(this.quickwins.generated_at);
+      when = `refreshed ${DAYS_LONG[d.getDay()].slice(0, 3)} ${clock(d)}`;
+    }
+    if (this.refreshingWins) when = "refreshing… (a few minutes)";
+    const rows = [];
+    for (let i = 0; i < wins.length; i += 3) rows.push(wins.slice(i, i + 3));
+    return v_flex().id("progress-page").size_full().overflow_y_scroll().px(PAD_X + 4).pt(30).pb(30).gap(36)
+      .child(top)
+      .child(v_flex().gap(12)
+        .child(h_flex().gap(8).items_center()
+          .child(div().text_size(15).font_weight(500).text_color(t.foreground).child("Quick wins"))
+          .child(div().text_size(12).text_color(t.dim).child("· small tickets an agent picks at 8:45 am on weekdays, after reading your tickets and the code"))
+          .child(div().flex_1())
+          .child(div().text_size(12).text_color(t.dim).child(when))
+          .when(!this.refreshingWins, (el) => el.child(div().id("wins-refresh").ml(10).text_size(12).text_color(t.muted).cursor_pointer()
+            .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.refreshWins(cx)).child("Refresh now"))))
+        .when(wins.length === 0, (el) => el.child(div().text_size(13).text_color(t.dim)
+          .child("No picks yet. They arrive at 8:45 am on the next weekday, or press Refresh now.")))
+        .children(rows.map((r) => h_flex().items_stretch().gap(12).children([...r.map((w) => this.winCard(t, w, view)),
+          ...Array.from({ length: 3 - r.length }, () => div().flex_1())]))));
   }
 
   // ---------- Tickets board ----------
@@ -711,6 +941,10 @@ export default class Today extends View {
         .child(h_flex().mt(16).gap(28)
           .child(stat("Change", change))
           .child(stat("Commits", div().font_family(MONO).text_size(12.5).text_color(t.foreground).child(String(g?.commits ?? 0))))
+          .when(Boolean(this.prs[card.ticket]), (el) => el.child(stat("Pull request", div().id(`pr-${card.ticket}`).text_size(12.5)
+            .text_color(prColor(t, this.prs[card.ticket].tone)).cursor_pointer()
+            .on_click(() => { if (this.prs[card.ticket].url) exec("open", [this.prs[card.ticket].url]); })
+            .child(this.prs[card.ticket].text.replace(/^PR /, "")))))
           .when(Boolean(d.tests), (el) => el.child(stat("Tests", div().font_family(MONO).text_size(12.5).text_color(t.foreground)
             .child(`${d.tests.pass}/${d.tests.total}`))))
           .child(stat("Claude", div().text_size(12.5).text_color(t.muted).max_w(240).truncate().child(card.claude.text)))))
@@ -755,6 +989,10 @@ export default class Today extends View {
     const root = div().id("today").relative().size_full().overflow_hidden().bg(t.canvas)
       .on_size_change((size, cx) => { if (Math.abs(size.width - this.width) > 8) { this.width = size.width; cx.notify(); } });
 
+    if (shape === "home" && shared("duo.page") === "progress") {
+      this.applyShape("progress", "full");
+      return root.child(this.progressPage(t, view));
+    }
     if (shape === "home" && shared("duo.page") === "tickets") {
       this.applyShape("tickets", "full");
       return root.child(this.board(t, view));
