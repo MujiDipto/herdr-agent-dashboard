@@ -46,7 +46,7 @@ live() { echo "{\"state\":\"live\",\"status\":{\"state\":\"$1\"},\"turn\":$2,\"p
 
 run_relay() { # interval
   : >"$T/sent"; : >"$T/board"; rm -f "$T/claude.n" "$T/watch.n" "$T/relay.log"
-  DUO_HC="$T/hc" DUO_BOARD="$T/board.sh" DUO_TICKET=TEST-9 DUO_RELAY_POLL=0 DUO_RELAY_LOG="$T/relay.log" perl -e "alarm 10; exec @ARGV" bash "$RELAY" claude watch "$1"
+    DUO_HOUR=9 DUO_HC="$T/hc" DUO_BOARD="$T/board.sh" DUO_TICKET=TEST-9 DUO_RELAY_POLL=0 DUO_RELAY_LOG="$T/relay.log" perl -e "alarm 10; exec @ARGV" bash "$RELAY" claude watch "$1"
   echo "$?" >"$T/exit"
 }
 
@@ -115,7 +115,7 @@ echo "$T/transcript.jsonl" >"$T/boardsdir/sessions"
 board_state() { echo "{\"state\":\"$1\",\"stop\":$2}" >"$T/boardsdir/checker.json"; }
 run_active() { # interval
   : >"$T/sent"; : >"$T/board"; rm -f "$T/claude.n" "$T/watch.n" "$T/relay.log"; : >"$T/transcript.jsonl"
-  DUO_HC="$T/hc" DUO_BOARD="$T/board.sh" DUO_TICKET=TEST-9 DUO_RELAY_POLL=0 DUO_RELAY_LOG="$T/relay.log" \
+    DUO_HOUR=9 DUO_HC="$T/hc" DUO_BOARD="$T/board.sh" DUO_TICKET=TEST-9 DUO_RELAY_POLL=0 DUO_RELAY_LOG="$T/relay.log" \
     DUO_BOARD_DIR="$T/boardsdir" DUO_WORKTREE_GLOB="$T/wt-*" \
     perl -e "alarm 10; exec @ARGV" bash "$RELAY" claude watch "$1"
 }
@@ -131,7 +131,7 @@ assert_eq "chat-only turn logged as quiet" "1" "$(grep -c 'quiet turn' "$T/relay
 run_early() {
   : >"$T/sent"; : >"$T/board"; rm -f "$T/claude.n" "$T/watch.n" "$T/relay.log"
   echo '{"type":"tool_use"}' >"$T/transcript.jsonl"
-  DUO_HC="$T/hc" DUO_BOARD="$T/board.sh" DUO_TICKET=TEST-9 DUO_RELAY_POLL=0 DUO_RELAY_LOG="$T/relay.log" \
+    DUO_HOUR=9 DUO_HC="$T/hc" DUO_BOARD="$T/board.sh" DUO_TICKET=TEST-9 DUO_RELAY_POLL=0 DUO_RELAY_LOG="$T/relay.log" \
     DUO_BOARD_DIR="$T/boardsdir" DUO_WORKTREE_GLOB="$T/wt-*" \
     perl -e "alarm 10; exec @ARGV" bash "$RELAY" claude watch 300
 }
@@ -166,7 +166,7 @@ board_state idle null
 printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >>"%s/notified"\n' "$T" >"$T/notify.sh"; chmod +x "$T/notify.sh"
 run_notify() {
   : >"$T/sent"; : >"$T/notified"; rm -f "$T/claude.n" "$T/watch.n" "$T/relay.log"; : >"$T/transcript.jsonl"
-  DUO_HC="$T/hc" DUO_BOARD="$T/board.sh" DUO_TICKET=TEST-9 DUO_RELAY_POLL=0 DUO_RELAY_LOG="$T/relay.log" \
+    DUO_HOUR=9 DUO_HC="$T/hc" DUO_BOARD="$T/board.sh" DUO_TICKET=TEST-9 DUO_RELAY_POLL=0 DUO_RELAY_LOG="$T/relay.log" \
     DUO_BOARD_DIR="$T/boardsdir" DUO_WORKTREE_GLOB="$T/wt-*" DUO_NOTIFY="$T/notify.sh" \
     perl -e "alarm 10; exec @ARGV" bash "$RELAY" claude watch 300
 }
