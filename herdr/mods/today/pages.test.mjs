@@ -234,3 +234,19 @@ test("sidebarGroups: a wait under a minute reads now", () => {
   const view = { cards: [{ ticket: "T1", spaceId: "s1", status: "needs", phase: { n: 1, name: "Intake" }, claude: { text: "Q?" }, chatgpt: { text: "x" }, watch: null, active: false }] };
   assert.equal(sidebarGroups(view, [], new Map([["s1", 0]]))[0].tickets[0].right, "now");
 });
+
+import { timingOf } from "./pages.js";
+test("timingOf: minutes per phase, the current one running to now, and time waiting on you", () => {
+  const t0 = Date.parse("2026-12-11T04:30:00Z");
+  const at = (m) => new Date(t0 + m * 60000).toISOString();
+  const c = { size: "S", phase_log: [{ n: 1, name: "Intake", at: at(0) }, { n: 3, name: "Plan", at: at(4) }, { n: 4, name: "Review", at: at(26) }],
+    waits: [{ from: at(30), to: at(63) }], gate_at: at(65), gate: "approve" };
+  const r = timingOf(c, t0 + 70 * 60000);
+  assert.deepEqual(r.phases, [{ name: "Intake", min: 4 }, { name: "Plan", min: 22 }, { name: "Review", min: 44 }]);
+  assert.equal(r.waitingMin, 38); // 33 logged + 5 open
+  assert.equal(r.size, "S");
+  assert.equal(r.line, "S · Intake 4m · Plan 22m · Review 44m · waiting on you 38m");
+  assert.equal(timingOf({}, t0), null);
+  const d = ticketDetail({ claude: JSON.stringify(c), checker: "{}" }, new Date(t0 + 70 * 60000));
+  assert.equal(d.timing.line, r.line);
+});

@@ -790,7 +790,7 @@ export default class Today extends View {
     const busy = Boolean(this.starting[x.id]);
     const meta = [x.project, x.cycle ? `Cycle ${x.cycle}` : null].filter(Boolean);
     const herdr = this.herdrLine(t, x, view);
-    return v_flex().id(`card-${x.id}`).w_full().h(154).p(14).gap(6).rounded(10).bg(t.surface).border_1()
+    return v_flex().id(`card-${x.id}`).w_full().h(this.confirming === x.id ? 196 : 154).p(14).gap(6).rounded(10).bg(t.surface).border_1()
       .border_color(x.spaceId ? t.input : t.border).hover((s) => s.border_color(t.input))
       .child(h_flex().gap(8).items_center()
         .child(div().font_family(MONO).text_size(11.5).text_color(t.dim).child(x.id))
@@ -831,14 +831,16 @@ export default class Today extends View {
   confirmRow(t, x) {
     let what = "Moves it to In Progress in Linear, then starts Claude and ChatGPT.";
     if (x.stateType === "started") what = `Starts Claude and ChatGPT. Linear stays ${x.state}.`;
-    return h_flex().gap(10).items_center()
-      .child(div().flex_1().min_w(0).text_size(11.5).text_color(SIGNAL).whitespace_normal().child(what))
+    // Message on its own line, buttons under it: fits narrow cards without overlapping.
+    return v_flex().gap(8)
+      .child(div().w_full().text_size(11.5).text_color(SIGNAL).whitespace_normal().child(what))
+      .child(h_flex().gap(10).items_center().justify_end()
       .child(div().id(`lin-cancel-${x.id}`).flex_none().text_size(12).text_color(t.muted).cursor_pointer()
         .hover((s) => s.text_color(t.foreground))
         .on_click((_e, cx) => { this.confirming = null; cx.notify(); }).child("Cancel"))
       .child(div().id(`lin-confirm-${x.id}`).flex_none().px(12).h(24).rounded(6).flex().items_center().bg(SIGNAL)
         .text_size(12).font_weight(600).text_color(t.canvas).cursor_pointer().hover((s) => s.opacity(0.85))
-        .on_click((_e, cx) => { this.confirming = null; this.startTicket(x.id, cx); }).child("Start work"));
+        .on_click((_e, cx) => { this.confirming = null; this.startTicket(x.id, cx); }).child("Start work")));
   }
 
   board(t, view) {
@@ -967,6 +969,7 @@ export default class Today extends View {
           .child([card.ticket, phaseLabel(card.phase), card.repo, branch].filter(Boolean).join("  ·  ")))
         .child(div().mt(6).text_size(20).font_weight(500).text_color(t.foreground).truncate().child(card.title || card.ticket))
         .child(div().mt(4).text_size(12.5).text_color(attention ? SIGNAL : t.muted).truncate().child(cockpitLine(card, d)))
+        .when(Boolean(d.timing?.line), (el) => el.child(div().mt(2).font_family(MONO).text_size(11).text_color(t.dim).truncate().child(d.timing?.line ?? "")))
         .child(this.linearLine(t, card.ticket))
         .child(div().mt(16).child(this.stepper(t, d.steps)))
         .child(h_flex().mt(16).gap(28)

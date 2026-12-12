@@ -67,7 +67,7 @@ if [[ "$cmd" == "init" ]]; then
   lock "$dir"
   if [[ ! -f "$claude" ]]; then
     jq -n --arg id "$id" --arg title "$1" --arg now "$(now)" \
-      '{ticket: $id, title: $title, phase: 1, phase_name: "Intake", gate: null, stop_cleared_at: null, updated_at: $now}' >"$claude"
+      '{ticket: $id, title: $title, phase: 1, phase_name: "Intake", phase_log: [{n: 1, name: "Intake", at: $now}], gate: null, stop_cleared_at: null, updated_at: $now}' >"$claude"
   fi
   if [[ ! -f "$checker" ]]; then
     jq -n --arg now "$(now)" \
@@ -85,14 +85,17 @@ logged="$*" # before any shift below
 case "$cmd" in
   phase)
     [[ $# -eq 2 && "$1" =~ ^[1-8]$ ]] || usage
-    update "$claude" '.phase = ($p | tonumber) | .phase_name = $n' --arg p "$1" --arg n "$2" ;;
+    # phase_log: when each phase started, so Herdr can show where the time went.
+    update "$claude" 'if .phase == ($p | tonumber) then . else .phase_log = ((.phase_log // []) + [{n: ($p | tonumber), name: $n, at: $now}]) end
+      | .phase = ($p | tonumber) | .phase_name = $n' --arg p "$1" --arg n "$2" ;;
   title)
     [[ $# -eq 1 ]] || usage
     update "$claude" '.title = $t' --arg t "$1" ;;
   gate)
     [[ $# -eq 1 ]] || usage
     # gate_at: when Claude started waiting on this gate (kept while the text is unchanged).
-    if [[ "$1" == "--clear" ]]; then update "$claude" '.gate = null | .gate_at = null | .ask = null'
+    # waits: each stretch spent waiting on the person, logged when the gate clears.
+    if [[ "$1" == "--clear" ]]; then update "$claude" '(if .gate_at then .waits = ((.waits // []) + [{from: .gate_at, to: $now}]) else . end) | .gate = null | .gate_at = null | .ask = null'
     else update "$claude" 'if .gate == $g then . else .gate_at = $now end | .gate = $g' --arg g "$1"; fi ;;
   ask)
     # The question behind an escalated gate, with its options, so Home can show and answer it.

@@ -78,6 +78,11 @@ const ICON_W = 16;
 const RIGHT_W = 52;
 
 function rightCell(text, color) {
+  // Words get a pill sized to the text, on one line; counts keep the fixed column.
+  if (/[a-z]{3,}/i.test(text)) {
+    return div().flex_none().px(6).h(18).rounded(5).flex().items_center().bg(`${color}22`)
+      .whitespace_nowrap().text_size(11).font_weight(500).text_color(color).child(text);
+  }
   return div().flex_none().w(RIGHT_W).text_right().font_family(MONO).text_size(11).text_color(color).child(text);
 }
 

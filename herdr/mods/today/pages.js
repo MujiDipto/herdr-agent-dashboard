@@ -140,6 +140,27 @@ function stepsOf(c, k) {
 }
 
 /** ticketDetail({claude, checker} texts, now) -> { decision, steps, criteria, tests, madeForYou } */
+/** timingOf(board, now): where the time went. Phases from phase_log (the current one runs to now),
+ *  and time spent waiting on the person (logged waits plus an open gate). Null with no log. */
+export function timingOf(c, now) {
+  const log = Array.isArray(c?.phase_log) ? c.phase_log : [];
+  if (log.length === 0) return null;
+  const end0 = now instanceof Date ? now.getTime() : now; // ticketDetail passes a Date
+  const mins = (a, b) => Math.max(0, Math.round((b - a) / 60000));
+  const phases = log.map((p, i) => {
+    let end = end0;
+    if (i + 1 < log.length) end = timeOf(log[i + 1].at);
+    return { name: p.name, min: mins(timeOf(p.at), end) };
+  });
+  let waitingMin = 0;
+  for (const w of c.waits ?? []) waitingMin += mins(timeOf(w.from), timeOf(w.to));
+  if (c.gate && c.gate_at) waitingMin += mins(timeOf(c.gate_at), end0);
+  const bits = phases.map((p) => `${p.name} ${p.min}m`);
+  if (waitingMin > 0) bits.push(`waiting on you ${waitingMin}m`);
+  if (c.size) bits.unshift(c.size);
+  return { size: c.size ?? null, phases, waitingMin, line: bits.join(" · ") };
+}
+
 export function ticketDetail(texts, now) {
   const c = parse(texts?.claude);
   const k = parse(texts?.checker);
@@ -152,6 +173,7 @@ export function ticketDetail(texts, now) {
     criteria: Array.isArray(c?.criteria) ? c.criteria : [],
     tests: c?.tests ? { pass: c.tests.pass, total: c.tests.total } : null,
     madeForYou,
+    timing: timingOf(c, now),
   };
 }
 

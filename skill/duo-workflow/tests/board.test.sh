@@ -181,5 +181,12 @@ assert_eq "feedback log line has ChatGPT's category and reason" "2|stored data|j
 bash "$BOARD" feedback ACME-1 maybe >/dev/null 2>&1
 assert_eq "feedback verdict must be needed or not_needed" "2" "$?"
 bash "$BOARD" gate ACME-1 --clear >/dev/null
+# phase timing and time waiting on the person
+bash "$BOARD" phase ACME-1 1 Intake >/dev/null; bash "$BOARD" phase ACME-1 1 Intake >/dev/null; bash "$BOARD" phase ACME-1 3 Plan >/dev/null
+assert_eq "each phase change is logged once" "Intake Plan" "$(cj '[.phase_log[-2:][].name] | join(" ")')"
+bash "$BOARD" gate ACME-1 "approve the plan" >/dev/null; bash "$BOARD" gate ACME-1 --clear >/dev/null
+assert_eq "a cleared gate logs the wait" "true" "$(cj '(.waits | length) >= 1 and (.waits[-1].to | type == "string")')"
+bash "$BOARD" init ACME-77 "t" >/dev/null
+assert_eq "init logs Intake" "Intake" "$(jq -r '.phase_log[0].name' "$DUO_BOARD_ROOT/ACME-77/claude.json")"
 echo "---"
 if [[ $fails -eq 0 ]]; then echo "all passed"; else echo "$fails failed"; exit 1; fi
