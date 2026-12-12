@@ -302,7 +302,14 @@ export function progressModel(data, now, goal) {
   const weeks = [count(-3), count(-2), count(-1), done];
   let best = 0;
   for (let w = -7; w <= -1; w++) best = Math.max(best, count(w));
-  return { done, review: data.review ?? 0, goal, toGo, perDay, todayIndex, workdaysLeft, perDayNeeded, weeks, best };
+  // The tickets behind this week's count, newest first.
+  const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const doneThisWeek = (data.items ?? [])
+    .map((x) => ({ ...x, t: Date.parse(x.completedAt) }))
+    .filter((x) => !Number.isNaN(x.t) && weekOf(x.t) === 0)
+    .sort((a, b) => b.t - a.t)
+    .map((x) => ({ id: x.id, title: x.title, url: x.url, completedAt: x.completedAt, day: WD[new Date(x.t).getDay()] }));
+  return { done, review: data.review ?? 0, goal, toGo, perDay, todayIndex, workdaysLeft, perDayNeeded, weeks, best, doneThisWeek };
 }
 
 /** GitHub's `gh pr view --json state,mergeable,reviewDecision,statusCheckRollup,mergedAt,url`

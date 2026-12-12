@@ -79,14 +79,15 @@ case "$cmd" in
     [[ $# -eq 1 ]] || usage
     since="$(monday_iso 7)"
     out="$(gql 'query($since: DateTimeOrDuration!) { viewer {
-      done: assignedIssues(first: 250, filter: {completedAt: {gte: $since}}) { nodes { identifier completedAt } }
+      done: assignedIssues(first: 250, filter: {completedAt: {gte: $since}}) { nodes { identifier title url completedAt } }
       review: assignedIssues(first: 100, filter: {state: {name: {eq: "In Review"}}}) { nodes { identifier } } } }' --arg since "$since")"
     if [[ "$(jq -r '.data.viewer.done.nodes | type' <<<"$out")" != "array" ]]; then
       echo "linear.sh: $(jq -r '[.errors[]?.message] | join("; ")' <<<"$out")" >&2
       exit 1
     fi
     jq -c --arg since "$since" --arg monday "$(monday_iso 0)" '{since: $since, monday: $monday,
-      completed: [.data.viewer.done.nodes[].completedAt], review: (.data.viewer.review.nodes | length)}' <<<"$out" ;;
+      completed: [.data.viewer.done.nodes[].completedAt], review: (.data.viewer.review.nodes | length),
+      items: [.data.viewer.done.nodes[] | {id: .identifier, title, url, completedAt}]}' <<<"$out" ;;
   details)
     # Every open ticket assigned to you, backlog included, with its description (one line, capped).
     [[ $# -eq 1 ]] || usage

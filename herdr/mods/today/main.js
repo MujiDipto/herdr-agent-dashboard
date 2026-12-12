@@ -21,7 +21,7 @@ export const SIGNAL = "#e9a94b";
 const TICKET = /^[A-Z]+-[0-9]+$/;
 const WINDOW_MIN = 120;
 const STRIP_H = 44;
-const COCKPIT_H = 248;
+const COCKPIT_H = 268; // room for the timing bar
 const LINEAR_EVERY_MS = 5 * 60000;
 const WEEKLY_GOAL = 10; // merged tickets a week
 // Where pull requests live, for PR status after Ship: "reach" (reach pr checks) or "github" (gh pr view).
@@ -757,7 +757,8 @@ export default class Today extends View {
         .when(wins.length === 0, (el) => el.child(div().text_size(13).text_color(t.dim)
           .child("No picks yet. They arrive at 8:45 am on the next weekday, or press Refresh now.")))
         .children(rows.map((r) => h_flex().items_stretch().gap(12).children([...r.map((w) => this.winCard(t, w, view)),
-          ...Array.from({ length: 3 - r.length }, () => div().flex_1())]))));
+          ...Array.from({ length: 3 - r.length }, () => div().flex_1())]))))
+      .when(Boolean(p), (el) => el.child(this.doneThisWeek(t, p)));
   }
 
   // ---------- Tickets board ----------
@@ -930,14 +931,61 @@ export default class Today extends View {
     return v_flex().children(d.criteria.slice(0, 6).map((c, i) => this.criterion(t, c, i)));
   }
 
+  // Where a ticket's time went: a bar of phases (width = minutes), with time waiting on you in amber.
+  timingBar(t, timing, ticket) {
+    const total = timing.phases.reduce((n, p) => n + p.min, 0) || 1;
+    const W = 320;
+    const tones = [t.muted, t.dim, t.input];
+    const phases = timing.phases.map((p) => `${p.name} ${p.min}m`).join(" · ");
+    return v_flex().mt(6).gap(4)
+      .child(h_flex().w(W).h(5).rounded(3).overflow_hidden().gap(1)
+        .children(timing.phases.map((p, i) => div().id(`tb-${ticket}-${i}`).h_full().w(Math.max(3, Math.round((W * p.min) / total)))
+          .bg(tones[i % tones.length]).tooltip(`${p.name}: ${p.min} min`))))
+      .child(h_flex().gap(8).items_center().font_family(MONO).text_size(11)
+        .when(Boolean(timing.size), (el) => el.child(div().text_color(t.muted).child(timing.size)))
+        .child(div().min_w(0).truncate().text_color(t.dim).child(phases))
+        .when(timing.waitingMin > 0, (el) => el.child(div().flex_none().text_color(SIGNAL).child(`· waiting on you ${timing.waitingMin}m`))));
+  }
+
+  // The tickets behind the week's count (Linear: completed since Monday), newest first.
+  doneThisWeek(t, p) {
+    const items = p.doneThisWeek ?? [];
+    return v_flex().gap(12)
+      .child(h_flex().gap(8).items_center()
+        .child(div().text_size(15).font_weight(500).text_color(t.foreground).child("Done this week"))
+        .child(div().text_size(12).text_color(t.dim).child(`· ${p.done} of ${p.goal}, completed in Linear since Monday`)))
+      .when(items.length === 0, (el) => el.child(div().text_size(13).text_color(t.dim).child("Nothing completed yet this week.")))
+      .when(items.length > 0, (el) => el.child(v_flex().rounded(12).bg(t.surface).border_1().border_color(t.border).overflow_hidden()
+        .children(items.map((x, i) => h_flex().id(`done-${x.id}`).gap(14).items_center().px(16).py(10)
+          .when(i > 0, (e) => e.border_t_1().border_color(t.border))
+          .cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => { if (x.url) exec("open", [x.url]); })
+          .child(div().flex_none().w(14).text_size(12).text_color("#3fbf7a").child("✓"))
+          .child(div().flex_none().w(34).text_size(12).text_color(t.dim).child(x.day))
+          .child(div().flex_none().w(84).font_family(MONO).text_size(11.5).text_color(t.muted).child(x.id))
+          .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(x.title ?? ""))
+          .child(div().flex_none().text_size(12).text_color(t.dim).child("Linear ↗"))))));
+  }
+
   madeList(t, d) {
     if (d.madeForYou.length === 0) return div().text_size(12.5).text_color(t.dim).child("None yet.");
-    return v_flex().children(d.madeForYou.slice(0, 5).map((m, i) => h_flex().gap(10).items_center().py(5)
-      .when(i > 0, (el) => el.border_t_1().border_color(t.border))
-      .child(div().flex_none().w(90).text_size(12.5).text_color(t.foreground).child(m.name))
-      .child(div().flex_1().min_w(0).text_size(12).text_color(t.muted).truncate().child(m.reason))
-      .child(div().flex_none().font_family(MONO).text_size(10.5).text_color(t.dim).child(m.ago))));
+    // Each reason is one line; click (or hover) to read it in full.
+    this.openMade = this.openMade ?? new Set();
+    return v_flex().children(d.madeForYou.slice(0, 5).map((m, i) => {
+      const key = `${m.name}|${m.at}`;
+      const open = this.openMade.has(key);
+      return h_flex().id(`made-${i}-${m.at}`).gap(10).items_start().py(5).cursor_pointer()
+        .when(i > 0, (el) => el.border_t_1().border_color(t.border))
+        .hover((s) => s.bg(t.hover)).tooltip(open ? "Click to collapse" : m.reason ?? "")
+        .on_click((_e, cx) => { if (open) this.openMade.delete(key); else this.openMade.add(key); cx.notify(); })
+        .child(div().flex_none().w(90).text_size(12.5).text_color(t.foreground).child(m.name))
+        .child(div().flex_1().min_w(0).text_size(12).text_color(t.muted)
+          .when(open, (el) => el.whitespace_normal())
+          .when(!open, (el) => el.truncate())
+          .child(m.reason ?? ""))
+        .child(div().flex_none().font_family(MONO).text_size(10.5).text_color(t.dim).child(`${m.ago} ${open ? "▾" : "▸"}`));
+    }));
   }
+
 
   // Linear's side of the ticket: status · priority · assignee · latest comment, and a link.
   linearLine(t, ticket) {
@@ -957,7 +1005,8 @@ export default class Today extends View {
   cockpit(t, card, d) {
     const g = this.git[card.ticket];
     const col = (title, body) => v_flex().flex_1().min_w(0).h_full().gap(8).pl(24).border_l_1().border_color(t.border)
-      .child(div().text_size(11).text_color(t.dim).child(title)).child(body);
+      .child(div().text_size(11).text_color(t.dim).child(title))
+      .child(div().id(`col-${title.length}`).flex_1().min_h(0).overflow_y_scroll().child(body));
     const branch = spaces().find((s) => s.id === card.spaceId)?.branch;
     const stat = (label, value) => v_flex().gap(3).child(div().text_size(11).text_color(t.dim).child(label)).child(value);
     let change = div().font_family(MONO).text_size(12.5).text_color(t.dim).child("none yet");
@@ -969,7 +1018,7 @@ export default class Today extends View {
           .child([card.ticket, phaseLabel(card.phase), card.repo, branch].filter(Boolean).join("  ·  ")))
         .child(div().mt(6).text_size(20).font_weight(500).text_color(t.foreground).truncate().child(card.title || card.ticket))
         .child(div().mt(4).text_size(12.5).text_color(attention ? SIGNAL : t.muted).truncate().child(cockpitLine(card, d)))
-        .when(Boolean(d.timing?.line), (el) => el.child(div().mt(2).font_family(MONO).text_size(11).text_color(t.dim).truncate().child(d.timing?.line ?? "")))
+        .when(Boolean(d.timing), (el) => el.child(this.timingBar(t, d.timing, card.ticket)))
         .child(this.linearLine(t, card.ticket))
         .child(div().mt(16).child(this.stepper(t, d.steps)))
         .child(h_flex().mt(16).gap(28)

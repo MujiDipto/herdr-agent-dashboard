@@ -54,6 +54,7 @@ assert_eq "week asks from Monday" "yes" "$(FAKE_LOG="$FAKE_LOG" bash "$L" week >
 # progress: completion times for the last 8 weeks (the page buckets them), and in review now
 out="$(bash "$L" progress)"
 assert_eq "progress lists completion times" "3" "$(jq -r '.completed | length' <<<"$out")"
+assert_eq "progress lists each done ticket with title and link" "3 ACME-5 yes" "$(jq -r '"\(.items | length) \(.items[0].id) \(.items[0].url | test("^https://") | if . then "yes" else "no" end)"' <<<"$out")"
 assert_eq "progress has in review and this Monday" "2 yes" "$(jq -r '"\(.review) \(.monday | test("^[0-9]{4}-") | if . then "yes" else "no" end)"' <<<"$out")"
 # details: every open ticket with its description, for the quick-wins agent
 out="$(bash "$L" details)"

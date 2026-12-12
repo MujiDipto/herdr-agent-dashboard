@@ -250,3 +250,17 @@ test("timingOf: minutes per phase, the current one running to now, and time wait
   const d = ticketDetail({ claude: JSON.stringify(c), checker: "{}" }, new Date(t0 + 70 * 60000));
   assert.equal(d.timing.line, r.line);
 });
+
+test("progressModel: this week's done tickets, newest first, with the weekday", () => {
+  const monday = "2026-12-07T00:00:00+10:00";
+  const items = [
+    { id: "ACME-1", title: "old one", url: "u1", completedAt: "2026-12-01T03:00:00Z" },
+    { id: "ACME-2", title: "monday", url: "u2", completedAt: "2026-12-07T01:00:00Z" },
+    { id: "ACME-3", title: "thursday", url: "u3", completedAt: "2026-12-10T05:00:00Z" },
+  ];
+  const p = progressModel({ monday, completed: items.map((x) => x.completedAt), review: 0, items }, new Date("2026-12-11T00:00:00Z"), 10);
+  assert.deepEqual(p.doneThisWeek.map((x) => x.id), ["ACME-3", "ACME-2"]);
+  assert.equal(p.doneThisWeek[0].url, "u3");
+  assert.match(p.doneThisWeek[0].day, /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/);
+  assert.deepEqual(progressModel({ monday, completed: [], review: 0 }, new Date("2026-12-11T00:00:00Z"), 10).doneThisWeek, []);
+});
