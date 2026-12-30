@@ -43,7 +43,7 @@ on your behalf, and can stop Claude. You only get pulled in for what's critical,
 
 ![Progress](docs/screenshots/progress.png)
 
-*The screenshots were taken before the `espresso` theme and the new Progress page (slots and pace chart).*
+*Screenshots use made-up tickets and pull requests.*
 
 ## How a ticket flows
 
