@@ -322,6 +322,11 @@ test("paceChart: steps for each completion, the pace line, the projection, and t
   assert.equal(c.slots[0].ticket, "ACME-1");
   assert.deepEqual(c.slots.slice(3, 7).map((s) => s.id), ["core #1", "core #2", "app #3", "app #4"]);
   assert.equal(c.slots[3].ticket, "ACME-9");
+  // mid-morning on Wednesday: the chart's projection is the headline's
+  const wed = Date.parse(at(2, 11));
+  const week = { monday, completed: Array.from({ length: 7 }, (_, i) => at(i % 3, 9)), review: 0, items: [] };
+  const pw = progressModel(week, new Date(wed), 10);
+  assert.equal(paceChart(pw, week, wed).projectionEnd, momentum(pw, week.completed, wed).projection);
   // more done than the goal: extra slots appear
   const many = Array.from({ length: 12 }, (_, i) => ({ id: `T${i}`, completedAt: at(1, i) }));
   const d2 = { monday, completed: many.map((x) => x.completedAt), review: 0, items: many };

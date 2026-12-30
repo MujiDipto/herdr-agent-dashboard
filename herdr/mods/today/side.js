@@ -6,7 +6,7 @@
 
 import { div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, home as homeDir, run, setShared, shared, spaces } from "herdr";
+import { agents, home as homeDir, run, setShared, settings, shared, spaces } from "herdr";
 import { sidebarGroups, homeSpaceOf } from "./pages.js";
 
 const MONO = "Geist Mono";
@@ -159,7 +159,7 @@ export function renderSide(t, dash, waits, mod) {
   const needs = dash.cards.filter((c) => waiting(c.status)).length;
   const root = div().id("side").size_full().bg(t.chrome)
     .on_size_change((size, cx) => {
-      const narrow = size.width < RAIL_BELOW;
+      const narrow = size.width / (settings().zoom || 1) < RAIL_BELOW;
       if (narrow !== mod.narrow) { mod.narrow = narrow; cx.notify(); }
     });
   if (mod.narrow) return root.child(rail(t, groups, home, needs, ticketsPage, progressPage));

@@ -401,7 +401,7 @@ export function paceChart(p, data, now) {
   const done = (p.doneThisWeek ?? []).slice().sort((a, b) => Date.parse(a.completedAt) - Date.parse(b.completedAt));
   const steps = done.map((d, i) => ({ x: xOf(Date.parse(d.completedAt)), y: i + 1, id: d.id }));
   const nowX = xOf(now);
-  const elapsedDays = Math.max(nowX * 5, 1);
+  const elapsedDays = Math.min(5, Math.max(1, p.todayIndex + 1)); // whole days, as momentum counts them: one projection on the page
   const projectionEnd = p.done > 0 ? Math.round((p.done / elapsedDays) * 5) : 0;
   const yMax = Math.max(p.goal, projectionEnd, p.done) + 1;
   const slots = [];

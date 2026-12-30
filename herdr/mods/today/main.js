@@ -10,7 +10,7 @@
 
 import { View, div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { spaces, agents, terminals, theme, home, readTextFile, writeTextFile, watchFolder, notify, run, exec, hc, shared, setShared, props, nextCommand, layout } from "herdr";
+import { spaces, agents, terminals, theme, home, readTextFile, writeTextFile, watchFolder, notify, run, exec, hc, shared, setShared, props, nextCommand, layout, settings } from "herdr";
 import * as fs from "fs/promises";
 import { dashboard } from "./model.js";
 import { lanes, ticketDetail, homeSummary, homeSpaceOf, myTickets, phaseLabel, prSummary, nextNeedsYou, progressModel, fromGitHub, progressFromGitHub, visibleWins, momentum, paceChart } from "./pages.js";
@@ -1187,7 +1187,11 @@ export default class Today extends View {
     if (active && active.id === homeSpaceOf(spaces())?.id) shape = "home";
 
     const root = div().id("today").relative().size_full().overflow_hidden().bg(t.canvas)
-      .on_size_change((size, cx) => { if (Math.abs(size.width - this.width) > 8) { this.width = size.width; cx.notify(); } });
+      // Sizes arrive in window pixels: divide by the zoom to get the pixels this page is written in.
+      .on_size_change((size, cx) => {
+        const width = size.width / (settings().zoom || 1);
+        if (Math.abs(width - this.width) > 8) { this.width = width; cx.notify(); }
+      });
 
     if (shape === "home" && shared("duo.page") === "progress") {
       this.applyShape("progress", "full");
