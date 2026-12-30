@@ -15,7 +15,7 @@ const MARKS = {
   "claude-code": { letter: "C", bg: "#d97757", fg: "#1a0f0a", name: "Claude" },
   codex: { letter: "O", bg: "#10a37f", fg: "#04130e", name: "ChatGPT" },
 };
-const TONE_COLORS = { normal: "#9b958a", warn: "#e9a94b", danger: "#e9a94b" }; // Neutral: greys, one signal
+const TONE_COLORS = { normal: "#9b958a", warn: "#ff7a3d", danger: "#ff7a3d" }; // Neutral: greys, one signal
 const LABELS = { "5h": "5h", week: "Week", ctx: "Ctx" };
 const MONO = "Geist Mono";
 const REFRESH_MS = 30000;

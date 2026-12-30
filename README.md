@@ -19,10 +19,13 @@ on your behalf, and can stop Claude. You only get pulled in for what's critical,
   for a second click, then moves the ticket to In Progress and opens Claude and ChatGPT on it.
 
 ![Tickets board (demo data)](docs/screenshots/tickets-board.png)
-- **Progress:** your weekly goal (10 tickets by default) as a ring, with what's in review, the
-  pace you need ("9 to go. That's about 3 a day."), this week by day, your last 4 weeks and your
-  best week. Below: **quick wins**, small tickets a read-only agent picks every weekday morning
-  after reading your tickets (backlog included) and the code.
+- **Progress:** your weekly goal, counted in **merged pull requests** (10 by default; one ticket can
+  take several). Ten slots fill as PRs merge, with open ones outlined as in review; a chart shows your
+  week against the pace you need and where this rate ends up by Friday; the headline tells you when
+  you're ahead ("3 merged on a Monday. On pace for 15."). Below: **quick wins**, small tickets a
+  read-only agent picks every weekday morning after reading your tickets (backlog included) and the
+  code. Dismiss one you don't want (× on the card) and the next pick takes its place; nothing changes
+  in Linear, and it isn't suggested again. Last: every PR merged this week.
 - **PR status after Ship:** once Claude opens the PR, the card follows it: CI running or failing,
   approvals, conflicts, ready to merge, merged (GitHub via `gh`, or Reach).
 - **Learning when to ask you:** every gate card on Home asks "Did this need you?" (Yes / No,
@@ -39,6 +42,8 @@ on your behalf, and can stop Claude. You only get pulled in for what's critical,
 ![Ticket page](docs/screenshots/ticket-page.png)
 
 ![Progress](docs/screenshots/progress.png)
+
+*The screenshots were taken before the `espresso` theme and the new Progress page (slots and pace chart).*
 
 ## How a ticket flows
 
@@ -74,6 +79,7 @@ Claude follows. Adapt the parts marked *(your repo)*: how you verify, push and o
 - macOS, [Herdr](https://herdr.dev) (the app and `hc`, herdr-core)
 - [Claude Code](https://claude.com/claude-code) and the [Codex CLI](https://github.com/openai/codex)
 - `jq`, `git`, `curl`, `node` (for the tests)
+- The [GitHub CLI](https://cli.github.com) (`gh`), signed in, for Progress and PR status
 - Optional: a Linear personal API key for the Tickets board
 
 ## Install
@@ -127,7 +133,11 @@ It installs:
    writes `~/.herdr/quickwins.json`; an unusable answer keeps the previous picks. **Refresh now**
    on the page runs it by hand.
 8. **PR status:** set `PR_HOST` (`"github"` or `"reach"`) and `PR_OWNER` at the top of
-   `herdr/mods/today/main.js`. The weekly goal is `WEEKLY_GOAL` there too.
+   `herdr/mods/today/main.js`. The weekly goal is `WEEKLY_GOAL` there too. Progress always reads GitHub:
+   your PRs under `PR_OWNER`, or everywhere until you set it.
+9. **Ticket notes:** each ticket's plan, reports and log live in
+   `~/Developer/ticket-notes/tickets/<ID>_<short-name>/` (`DUO_NOTES` changes the root). Logs from
+   earlier versions stay where they were, in `<ID> log/`.
 
 ## Use
 
@@ -154,7 +164,8 @@ blocks the internet and sign-ins. `duo.test.sh` only does dry runs.
 
 ## Themes
 
-`warm-dark` (default in the layout), `ayu-dark` and `neutral`. Change the `theme` field in
+`espresso` (default in the layout: warm brown, beige for done, orange for what needs you), `warm-dark`,
+`ayu-dark` and `neutral`. Change the `theme` field in
 `herdr/layouts/today.json`, or pick one in Herdr's theme picker.
 
 ## License

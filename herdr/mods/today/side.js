@@ -10,7 +10,7 @@ import { agents, home as homeDir, run, setShared, shared, spaces } from "herdr";
 import { sidebarGroups, homeSpaceOf } from "./pages.js";
 
 const MONO = "Geist Mono";
-const SIGNAL = "#e9a94b";
+const SIGNAL = "#ff7a3d";
 const RAIL_BELOW = 120;
 
 // Home is the plain terminal's space with the dashboard above it; if that space is gone, make one.

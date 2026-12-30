@@ -32,5 +32,12 @@ before="$(cat "$QW_OUT")"
 FAKE_BAD=1 bash "$Q" >/dev/null 2>&1; code=$?
 assert_eq "unusable answer fails" "1" "$code"
 assert_eq "and keeps yesterday's picks" "$before" "$(cat "$QW_OUT")"
+# dismissed tickets aren't offered again; a longer ranked list leaves spares for the page
+echo '[{"id":"ACME-31","at":"2026-12-14T00:00:00Z"}]' >"$T/dismissed.json"
+QW_DISMISSED="$T/dismissed.json" bash "$Q"; code=$?
+assert_eq "dismissed run succeeds" "0" "$code"
+assert_eq "a dismissed ticket isn't in the prompt" "no" "$(grep -q 'ACME-31' "$T/prompt" && echo yes || echo no)"
+assert_eq "nor in the picks" "ACME-33" "$(jq -r '[.picks[].id] | join(" ")' "$QW_OUT")"
+assert_eq "asks for a ranked list with spares" "yes" "$(grep -q 'Pick up to 9' "$T/prompt" && echo yes)"
 echo "---"
 if [[ $fails -eq 0 ]]; then echo "all passed"; else echo "$fails failed"; exit 1; fi

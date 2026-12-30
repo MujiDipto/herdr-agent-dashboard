@@ -308,7 +308,7 @@ export function progressModel(data, now, goal) {
     .map((x) => ({ ...x, t: Date.parse(x.completedAt) }))
     .filter((x) => !Number.isNaN(x.t) && weekOf(x.t) === 0)
     .sort((a, b) => b.t - a.t)
-    .map((x) => ({ id: x.id, title: x.title, url: x.url, completedAt: x.completedAt, day: WD[new Date(x.t).getDay()] }));
+    .map((x) => ({ id: x.id, ticket: x.ticket ?? null, title: x.title, url: x.url, completedAt: x.completedAt, day: WD[new Date(x.t).getDay()] }));
   return { done, review: data.review ?? 0, goal, toGo, perDay, todayIndex, workdaysLeft, perDayNeeded, weeks, best, doneThisWeek };
 }
 
@@ -330,4 +330,107 @@ export function fromGitHub(gh) {
     conflicts: gh.mergeable === "CONFLICTING" ? ["conflict"] : [],
     approvalsMissing: approved ? 0 : 1, approvalsCounted: approved ? 1 : 0, approvalsRequired: 1,
   };
+}
+
+/** visibleWins(picks, dismissedIds): the quick wins to show (top 3 not dismissed), how many spares
+ *  are left behind them, and whether every pick has been dismissed (time to ask for more). */
+export function visibleWins(picks, dismissedIds, n = 3) {
+  const gone = new Set(dismissedIds ?? []);
+  const left = (picks ?? []).filter((p) => !gone.has(p.id));
+  return { shown: left.slice(0, n), spares: Math.max(0, left.length - n), allDismissed: (picks ?? []).length > 0 && left.length === 0 };
+}
+
+/** momentum(progress, completedTimes, now): how this week is going against the pace, in words.
+ *  state: goal | ahead | on | behind. Ahead means more done than the goal's share of the workdays
+ *  so far (today included). projection: this week's rate carried to Friday. bestStart: more done
+ *  by this weekday than any of the last 7 weeks were. */
+export function momentum(p, completed, now) {
+  if (!p) return null;
+  const elapsed = Math.min(5, Math.max(1, p.todayIndex + 1));
+  const expected = Math.round((p.goal * elapsed) / 5);
+  const ahead = p.done - expected;
+  const projection = Math.round((p.done / elapsed) * 5);
+  const monday = now - (p.todayIndex * DAY_MS) - (now - Date.parse(new Date(now).toDateString())); // local midnight Monday
+  const times = (completed ?? []).map((x) => Date.parse(x)).filter((x) => !Number.isNaN(x));
+  let bestPrior = 0;
+  for (let w = 1; w <= 7; w++) {
+    const start = monday - w * 7 * DAY_MS;
+    const end = start + elapsed * DAY_MS;
+    bestPrior = Math.max(bestPrior, times.filter((x) => x >= start && x < end).length);
+  }
+  const bestStart = p.done > 0 && p.done > bestPrior;
+  const daysAfterToday = Math.max(0, 5 - elapsed);
+  const WEEKDAY = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"];
+  let state = "behind";
+  if (ahead === 0) state = "on";
+  if (ahead > 0) state = "ahead";
+  if (p.toGo === 0) state = "goal";
+  let headline = "";
+  let sub = "";
+  if (state === "goal") {
+    headline = `Goal hit: ${p.done} merged this week.`;
+    sub = "Everything from here is extra. Keep the quality bar where it is.";
+  } else if (state === "ahead") {
+    headline = `${p.done} merged ${elapsed === 1 ? "on a Monday" : `by ${WEEKDAY[elapsed - 1]}`}. On pace for ${projection}.`;
+    const parts = [];
+    if (bestStart) parts.push("Your best start in 8 weeks.");
+    if (daysAfterToday > 0) {
+      const perDay = Math.ceil(p.toGo / daysAfterToday);
+      let room = "";
+      if (perDay * daysAfterToday > p.toGo) room = " with room to spare";
+      parts.push(`${perDay} a day from here clears ${p.goal}${room}.`);
+    }
+    sub = parts.join(" ");
+  } else if (state === "on") {
+    headline = `Right on pace: ${p.done} merged.`;
+    sub = `Keep it up: ${p.perDayNeeded} a day gets you to ${p.goal}.`;
+  }
+  return { state, expected, ahead, projection, bestStart, headline, sub };
+}
+
+/** paceChart(progress, data, now): the Progress hero's chart and slots.
+ *  x runs 0..1 across Monday 00:00 → Friday 24:00 (local); y counts PRs merged.
+ *  steps: one per completion this week. now: today's point. projectionEnd: this week's rate
+ *  carried to Friday. slots: the goal's tiles (done, then in review, then empty; more if done
+ *  passes the goal). */
+export function paceChart(p, data, now) {
+  if (!p) return null;
+  const monday = Date.parse(data?.monday ?? "");
+  const span = 5 * DAY_MS;
+  const xOf = (t) => Math.min(1, Math.max(0, (t - monday) / span));
+  const done = (p.doneThisWeek ?? []).slice().sort((a, b) => Date.parse(a.completedAt) - Date.parse(b.completedAt));
+  const steps = done.map((d, i) => ({ x: xOf(Date.parse(d.completedAt)), y: i + 1, id: d.id }));
+  const nowX = xOf(now);
+  const elapsedDays = Math.max(nowX * 5, 1);
+  const projectionEnd = p.done > 0 ? Math.round((p.done / elapsedDays) * 5) : 0;
+  const yMax = Math.max(p.goal, projectionEnd, p.done) + 1;
+  const slots = [];
+  for (const d of done) slots.push({ kind: "done", id: d.id, ticket: d.ticket ?? null, title: d.title, url: d.url, completedAt: d.completedAt });
+  const inReview = data?.reviewItems ?? [];
+  for (let i = 0; i < (p.review ?? 0) && slots.length < Math.max(p.goal, slots.length); i++) {
+    const r = inReview[i] ?? {};
+    slots.push({ kind: "review", id: r.id ?? null, ticket: r.ticket ?? null, title: r.title, url: r.url });
+  }
+  while (slots.length < p.goal) slots.push({ kind: "empty" });
+  return { steps, now: { x: nowX, y: p.done }, projectionEnd, yMax, slots };
+}
+
+/** progressFromGitHub(merged, open, now): the Progress page's data from `gh search prs` results.
+ *  Counts merged pull requests, not tickets: one ticket can take several. Drafts aren't in review.
+ *  A merged PR's closedAt is when it merged. Shape is what progressModel and paceChart read. */
+export function progressFromGitHub(merged, open, now) {
+  const monday = new Date(now);
+  monday.setHours(0, 0, 0, 0);
+  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const since = new Date(monday);
+  since.setDate(since.getDate() - 49); // this week and the 7 before it
+  const row = (p) => ({ id: `${p.repository?.name ?? "?"} #${p.number}`, title: p.title, url: p.url,
+    ticket: String(p.title ?? "").match(/\b([A-Z]{2,}-\d+)\b/)?.[1] ?? null });
+  const items = (merged ?? []).filter((p) => Date.parse(p.closedAt ?? "") >= since.getTime())
+    .sort((a, b) => Date.parse(b.closedAt) - Date.parse(a.closedAt))
+    .map((p) => ({ ...row(p), completedAt: p.closedAt }));
+  const reviewItems = (open ?? []).filter((p) => !p.isDraft)
+    .sort((a, b) => Date.parse(a.createdAt ?? 0) - Date.parse(b.createdAt ?? 0)).map(row);
+  return { since: since.toISOString(), monday: monday.toISOString(), completed: items.map((x) => x.completedAt),
+    review: reviewItems.length, items, reviewItems };
 }

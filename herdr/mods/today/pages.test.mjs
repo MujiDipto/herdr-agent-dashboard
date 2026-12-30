@@ -264,3 +264,83 @@ test("progressModel: this week's done tickets, newest first, with the weekday", 
   assert.match(p.doneThisWeek[0].day, /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)$/);
   assert.deepEqual(progressModel({ monday, completed: [], review: 0 }, new Date("2026-12-11T00:00:00Z"), 10).doneThisWeek, []);
 });
+
+import { visibleWins } from "./pages.js";
+test("visibleWins: the top three not dismissed, spares counted, and when it's run out", () => {
+  const picks = ["A", "B", "C", "D", "E"].map((id) => ({ id }));
+  const r = visibleWins(picks, ["B"]);
+  assert.deepEqual(r.shown.map((x) => x.id), ["A", "C", "D"]);
+  assert.equal(r.spares, 1);
+  assert.equal(r.allDismissed, false);
+  const gone = visibleWins(picks, ["A", "B", "C", "D", "E"]);
+  assert.deepEqual([gone.shown.length, gone.allDismissed], [0, true]);
+  assert.equal(visibleWins([], []).allDismissed, false);
+});
+
+import { momentum } from "./pages.js";
+test("momentum: ahead of pace, projection, best start, and what keeps it going", () => {
+  const monday = "2026-12-14T00:00:00+10:00";
+  const m0 = Date.parse(monday);
+  const at = (d, h) => new Date(m0 + (d * 24 + h) * 3600000).toISOString();
+  // three done on Monday; last weeks started slower
+  const completed = [at(0, 15), at(0, 16), at(0, 17), at(-7, 10), at(-7 + 3, 10), at(-14, 11)];
+  const p = progressModel({ monday, completed, review: 0 }, new Date(at(0, 18)), 10);
+  const m = momentum(p, completed, Date.parse(at(0, 18)));
+  assert.equal(m.state, "ahead");
+  assert.equal(m.projection, 15);
+  assert.equal(m.ahead, 1); // 2 expected by the end of Monday
+  assert.equal(m.bestStart, true);
+  assert.equal(m.headline, "3 merged on a Monday. On pace for 15.");
+  assert.equal(m.sub, "Your best start in 8 weeks. 2 a day from here clears 10 with room to spare.");
+  // on pace / behind / goal hit
+  const one = progressModel({ monday, completed: [at(0, 9)], review: 0 }, new Date(at(1, 12)), 10);
+  assert.equal(momentum(one, [at(0, 9)], Date.parse(at(1, 12))).state, "behind");
+  const ten = Array.from({ length: 10 }, (_, i) => at(0, i));
+  const done = progressModel({ monday, completed: ten, review: 0 }, new Date(at(2, 12)), 10);
+  assert.equal(momentum(done, ten, Date.parse(at(2, 12))).state, "goal");
+});
+
+import { paceChart } from "./pages.js";
+test("paceChart: steps for each completion, the pace line, the projection, and ten slots", () => {
+  const monday = "2026-12-14T00:00:00+10:00";
+  const m0 = Date.parse(monday);
+  const at = (d, h) => new Date(m0 + (d * 24 + h) * 3600000).toISOString();
+  const items = [{ id: "A", ticket: "ACME-1", completedAt: at(0, 15) }, { id: "B", completedAt: at(0, 16) }, { id: "C", completedAt: at(0, 17) }];
+  const reviewItems = ["core #1", "core #2", "app #3", "app #4"].map((id) => ({ id, ticket: "ACME-9", url: `u-${id}` }));
+  const data = { monday, completed: items.map((x) => x.completedAt), review: 4, items, reviewItems };
+  const now = Date.parse(at(0, 18));
+  const p = progressModel(data, new Date(now), 10);
+  const c = paceChart(p, data, now);
+  assert.deepEqual(c.steps.map((s) => s.y), [1, 2, 3]);
+  assert.ok(c.steps[0].x > 0 && c.steps[0].x < 0.2); // Monday afternoon, of a 5-day week
+  assert.ok(Math.abs(c.now.x - 0.15) < 0.01); // 18:00 Monday = 0.75 of day 1 → 0.15
+  assert.equal(c.now.y, 3);
+  assert.equal(c.projectionEnd, 15);
+  assert.equal(c.yMax, 16); // room above the higher of goal and projection
+  assert.deepEqual(c.slots.map((s) => s.kind), ["done", "done", "done", "review", "review", "review", "review", "empty", "empty", "empty"]);
+  assert.equal(c.slots[0].id, "A");
+  assert.equal(c.slots[0].ticket, "ACME-1");
+  assert.deepEqual(c.slots.slice(3, 7).map((s) => s.id), ["core #1", "core #2", "app #3", "app #4"]);
+  assert.equal(c.slots[3].ticket, "ACME-9");
+  // more done than the goal: extra slots appear
+  const many = Array.from({ length: 12 }, (_, i) => ({ id: `T${i}`, completedAt: at(1, i) }));
+  const d2 = { monday, completed: many.map((x) => x.completedAt), review: 0, items: many };
+  const c2 = paceChart(progressModel(d2, new Date(Date.parse(at(2, 12))), 10), d2, Date.parse(at(2, 12)));
+  assert.equal(c2.slots.length, 12);
+});
+
+import { progressFromGitHub } from "./pages.js";
+test("progressFromGitHub: counts merged PRs (several per ticket); open PRs that aren't drafts are in review", () => {
+  const now = new Date(2026, 11, 14, 18).getTime(); // a Monday, local time
+  const at = (m, d, h) => new Date(2026, m, d, h).toISOString();
+  const pr = (name, number, title, rest) => ({ repository: { name, nameWithOwner: `acme/${name}` }, number, title, url: `u${number}`, ...rest });
+  const d = progressFromGitHub([
+    pr("api", 1, "ACME-7: server", { closedAt: at(11, 14, 9) }), pr("web", 2, "ACME-7: client", { closedAt: at(11, 14, 10) }),
+    pr("api", 3, "tidy up", { closedAt: at(11, 2, 10) }), pr("api", 4, "ancient", { closedAt: at(8, 1, 10) }),
+  ], [pr("web", 5, "ACME-8 fix", { createdAt: at(11, 13, 9), isDraft: false }), pr("web", 6, "wip", { createdAt: at(11, 13, 9), isDraft: true })], now);
+  assert.equal(Date.parse(d.monday), new Date(2026, 11, 14).getTime());
+  assert.deepEqual(d.items.map((x) => [x.id, x.ticket]), [["web #2", "ACME-7"], ["api #1", "ACME-7"], ["api #3", null]]);
+  assert.deepEqual(d.reviewItems, [{ id: "web #5", ticket: "ACME-8", title: "ACME-8 fix", url: "u5" }]);
+  assert.equal(progressModel(d, new Date(now), 10).done, 2);
+  assert.equal(d.review, 1);
+});

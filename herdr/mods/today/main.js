@@ -8,22 +8,23 @@
 // The same mod draws the sidebar's lists (props {part: "side"}, side.js).
 // Reads Herdr's spaces/agents/terminals and the duo boards in ~/.herdr/boards/<ID>/.
 
-import { View, div, PathBuilder, Background } from "gpui-kit";
+import { View, div, PathBuilder } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { spaces, agents, terminals, theme, home, readTextFile, watchFolder, notify, run, exec, hc, shared, setShared, props, nextCommand, layout } from "herdr";
+import { spaces, agents, terminals, theme, home, readTextFile, writeTextFile, watchFolder, notify, run, exec, hc, shared, setShared, props, nextCommand, layout } from "herdr";
 import * as fs from "fs/promises";
 import { dashboard } from "./model.js";
-import { lanes, ticketDetail, homeSummary, homeSpaceOf, myTickets, phaseLabel, prSummary, nextNeedsYou, progressModel, fromGitHub } from "./pages.js";
+import { lanes, ticketDetail, homeSummary, homeSpaceOf, myTickets, phaseLabel, prSummary, nextNeedsYou, progressModel, fromGitHub, progressFromGitHub, visibleWins, momentum, paceChart } from "./pages.js";
 import { renderSide, goHome, goTickets, goProgress } from "./side.js";
 
 const MONO = "Geist Mono";
-export const SIGNAL = "#e9a94b";
+export const SIGNAL = "#ff7a3d"; // orange: what needs a look
+export const BEIGE = "#e4d5bc"; // what is done
 const TICKET = /^[A-Z]+-[0-9]+$/;
 const WINDOW_MIN = 120;
 const STRIP_H = 44;
 const COCKPIT_H = 268; // room for the timing bar
 const LINEAR_EVERY_MS = 5 * 60000;
-const WEEKLY_GOAL = 10; // merged tickets a week
+const WEEKLY_GOAL = 10; // merged pull requests a week
 // Where pull requests live, for PR status after Ship: "reach" (reach pr checks) or "github" (gh pr view).
 const PR_HOST = "github";
 const PR_OWNER = "your-org"; // the Reach space or GitHub owner the repos belong to
@@ -267,6 +268,40 @@ export default class Today extends View {
   async loadQuickWins() {
     const text = await readTextFile(`${home()}/.herdr/quickwins.json`).catch(() => null);
     try { this.quickwins = JSON.parse(text ?? "null"); } catch { this.quickwins = null; }
+    const d = await readTextFile(`${home()}/.herdr/quickwins-dismissed.json`).catch(() => null);
+    try { this.dismissedWins = JSON.parse(d ?? "[]"); } catch { this.dismissedWins = []; }
+    if (!Array.isArray(this.dismissedWins)) this.dismissedWins = [];
+  }
+
+  // "Not interested": hide a quick win (nothing changes in Linear) and show the next one.
+  // The list lives in ~/.herdr/quickwins-dismissed.json; quickwins.sh never offers those again.
+  dismissWin(id, cx) {
+    if (this.dismissedWins.some((x) => x.id === id)) return;
+    this.dismissedWins = [...this.dismissedWins, { id, at: new Date().toISOString() }];
+    this.lastDismissed = id;
+    this.saveDismissed(cx);
+    // Every pick dismissed: ask the agent for more (it skips the dismissed ones).
+    if (visibleWins(this.quickwins?.picks, this.dismissedWins.map((x) => x.id)).allDismissed) this.refreshWins(cx);
+  }
+
+  undoDismiss(cx) {
+    const id = this.lastDismissed;
+    if (!id) return;
+    this.dismissedWins = this.dismissedWins.filter((x) => x.id !== id);
+    this.lastDismissed = null;
+    this.saveDismissed(cx);
+  }
+
+  saveDismissed(cx) {
+    cx.notify();
+    const body = JSON.stringify(this.dismissedWins, null, 1);
+    const path = `${home()}/.herdr/quickwins-dismissed.json`;
+    cx.spawn(async () => {
+      // writeTextFile replaces only what it last read: read the current text first.
+      const before = await readTextFile(path).catch(() => null);
+      await writeTextFile(path, body, before).catch((e) =>
+        notify({ title: "Couldn't save the dismissed list", body: String(e).slice(0, 200), level: "warning" }));
+    });
   }
 
   // "Refresh now": the same read-only agent the 8:45 schedule runs (takes a few minutes).
@@ -298,6 +333,25 @@ export default class Today extends View {
     }
   }
 
+  // Progress counts your merged pull requests on GitHub (gh), and shows the open ones as in review.
+  // PR_OWNER limits it to one owner once you've set it. A failed read keeps the last good data.
+  async loadProgress() {
+    const day = new Date(Date.now() - 57 * 86400000).toISOString().slice(0, 10);
+    const search = async (args, fields) => {
+      const owner = PR_OWNER === "your-org" ? [] : [`--owner=${PR_OWNER}`];
+      const r = await exec("gh", ["search", "prs", "--author=@me", ...owner, ...args, "--json", fields], { timeout: 30000 }).catch(() => null);
+      if (!r || r.code !== 0) return null;
+      try { return JSON.parse(r.stdout); } catch { return null; }
+    };
+    const merged = await search(["--merged", `--merged-at=>=${day}`, "--limit=500"], "number,title,url,repository,closedAt");
+    const open = await search(["--state=open", "--limit=100"], "number,title,url,repository,createdAt,isDraft");
+    this.progressFailed = !merged || !open;
+    if (!this.progressFailed) this.progressData = progressFromGitHub(merged, open, Date.now());
+    // The sidebar's Progress count (another copy of this mod), only on change.
+    const pm = progressModel(this.progressData, new Date(), WEEKLY_GOAL);
+    if (pm && shared("duo.week.done") !== pm.done) setShared("duo.week.done", pm.done);
+  }
+
   async loadLinearNow(cx) {
     const r = await exec(this.linearScript(), ["mine"], { timeout: 30000 }).catch(() => null);
     if (r && r.code === 0) {
@@ -312,11 +366,7 @@ export default class Today extends View {
     } else {
       this.linear = { list: this.linear.list, error: (r?.stderr || "Linear unavailable").replace(/^linear\.sh: /, "").trim() };
     }
-    const pg = await exec(this.linearScript(), ["progress"], { timeout: 30000 }).catch(() => null);
-    if (pg && pg.code === 0) { try { this.progressData = JSON.parse(pg.stdout); } catch { this.progressData = null; } }
-    // The sidebar's Progress count (another copy of this mod), only on change.
-    const pm = progressModel(this.progressData, new Date(), WEEKLY_GOAL);
-    if (pm && shared("duo.week.done") !== pm.done) setShared("duo.week.done", pm.done);
+    await this.loadProgress();
     await this.loadQuickWins();
     await this.loadPRs();
     // Each running ticket's Linear side, for its page (made-up tickets just come back empty).
@@ -616,68 +666,106 @@ export default class Today extends View {
 
   // ---------- Progress ----------
 
-  // The goal ring: track, the in-review arc (soft), and the done arc (gold gradient).
-  ring(t, p, size) {
-    const W = 16;
-    const r = (size - W) / 2;
-    const c = size / 2;
-    const at = (f) => {
-      const a = -Math.PI / 2 + 2 * Math.PI * Math.min(Math.max(f, 0), 0.9999);
-      return [c + r * Math.cos(a), c + r * Math.sin(a)];
+  // Ten slots for the goal: merged PRs as beige tiles, open PRs (in review) outlined, the rest empty.
+  slots(t, chart) {
+    const DAY = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const when = (at) => {
+      const d = new Date(at);
+      let h = d.getHours() % 12;
+      if (h === 0) h = 12;
+      return `${DAY[d.getDay()]} ${h}:${String(d.getMinutes()).padStart(2, "0")} ${d.getHours() < 12 ? "am" : "pm"}`;
     };
-    const arc = (f0, f1) => {
-      const [x0, y0] = at(f0);
-      const [x1, y1] = at(f1);
-      return PathBuilder.stroke(W).move_to(x0, y0).arc_to(r, r, 0, f1 - f0 > 0.5, true, x1, y1).build();
-    };
-    const doneF = Math.min(1, p.done / p.goal);
-    const landF = Math.min(1, (p.done + p.review) / p.goal);
-    const paint = (path, bg) => globalThis.window.paint_path(path, bg).absolute().top(0).left(0).size_full();
-    const box = div().relative().flex_none().w(size).h(size)
-      .child(paint(arc(0, 0.5), t.raised)).child(paint(arc(0.5, 0.9999), t.raised));
-    if (landF > doneF) box.child(paint(arc(doneF, landF), "#4a3d26"));
-    if (doneF > 0) box.child(paint(arc(0, doneF), Background.linear_gradient(135, "#f6d08a", SIGNAL)));
-    return box.child(v_flex().absolute().top(0).left(0).size_full().items_center().justify_center()
-      .child(div().text_size(60).font_weight(600).text_color(t.foreground).child(String(p.done)))
-      .child(div().text_size(13).text_color(t.muted).child(`of ${p.goal} this week`)));
+    const INK = "#2a2216";
+    return h_flex().gap(10).children(chart.slots.map((s, i) => {
+      const tile = v_flex().id(`slot-${i}`).flex_1().min_w(0).h(112).rounded(12).p(10).justify_between();
+      const n = (color) => div().font_family(MONO).text_size(10).text_color(color).child(String(i + 1));
+      const open = () => { if (s.url) exec("open", [s.url]); };
+      if (s.kind === "done") {
+        return tile.bg(BEIGE).border_t_1().border_color("#f4ecdc").cursor_pointer()
+          .tooltip(`${s.id}${s.title ? `: ${s.title}` : ""} · merged ${when(s.completedAt)}`)
+          .on_click(open)
+          .child(n("#2a221680"))
+          .child(v_flex().gap(1)
+            .child(div().font_family(MONO).text_size(11.5).font_weight(600).text_color(INK).truncate().child(s.id))
+            .child(div().font_family(MONO).text_size(10.5).text_color("#2a2216aa").truncate().child(s.ticket ?? "no ticket"))
+            .child(div().text_size(10.5).text_color("#2a2216aa").truncate().child(when(s.completedAt))));
+      }
+      if (s.kind === "review") {
+        return tile.border_1().border_color(`${BEIGE}70`).bg(`${BEIGE}0d`)
+          .when(Boolean(s.url), (el) => el.cursor_pointer().hover((st) => st.bg(`${BEIGE}1a`)).on_click(open))
+          .when(Boolean(s.id), (el) => el.tooltip(`${s.id}${s.title ? `: ${s.title}` : ""} · counts when it merges`))
+          .child(n(t.dim))
+          .child(v_flex().gap(1)
+            .child(div().font_family(MONO).text_size(11.5).font_weight(600).text_color(BEIGE).truncate().child(s.id ?? "in review"))
+            .when(Boolean(s.id), (el) => el.child(div().font_family(MONO).text_size(10.5).text_color(t.muted).truncate().child(s.ticket ?? "no ticket")))
+            .child(div().text_size(10.5).text_color(t.muted).child("in review")));
+      }
+      return tile.border_1().border_color(t.border).child(n(t.dim));
+    }));
   }
 
-  headline(t, p) {
+  // The week as a chart: your steps (beige), the pace line for the goal (dashed), the goal, and the projection (orange).
+  paceChartView(t, p, chart) {
+    const W = Math.max(480, (this.width || 1000) - (PAD_X + 4) * 2);
+    const H = 176;
+    const TOP = 22;
+    const BOTTOM = 24;
+    const x = (f) => Math.round(f * (W - 2)) + 1;
+    const y = (v) => Math.round(TOP + (1 - v / chart.yMax) * (H - TOP - BOTTOM));
+    const paint = (path, bg) => globalThis.window.paint_path(path, bg).absolute().top(0).left(0).size_full();
+    const line = (pts, w, dash) => {
+      let b = PathBuilder.stroke(w).move_to(pts[0][0], pts[0][1]);
+      for (const q of pts.slice(1)) b = b.line_to(q[0], q[1]);
+      if (dash) b = b.dash_array(dash);
+      return b.build();
+    };
+    const dot = (cx, cy, r) => PathBuilder.fill().move_to(cx + r, cy).arc_to(r, r, 0, true, true, cx - r, cy).arc_to(r, r, 0, true, true, cx + r, cy).close().build();
+    // Your line: flat until each completion, then a step up; on to now.
+    const pts = [[x(0), y(0)]];
+    let level = 0;
+    for (const s of chart.steps) { pts.push([x(s.x), y(level)]); level = s.y; pts.push([x(s.x), y(level)]); }
+    pts.push([x(chart.now.x), y(level)]);
+    const box = div().relative().w(W).h(H);
+    for (let d = 0; d <= 5; d++) box.child(paint(line([[x(d / 5), TOP - 8], [x(d / 5), H - BOTTOM]], 1), t.border));
+    box.child(paint(line([[x(0), y(p.goal)], [x(1), y(p.goal)]], 1, [2, 6]), `${SIGNAL}66`));
+    box.child(paint(line([[x(0), y(0)], [x(1), y(p.goal)]], 1.5, [5, 5]), t.dim));
+    if (chart.projectionEnd > 0 && chart.now.x < 1) {
+      box.child(paint(line([[x(chart.now.x), y(chart.now.y)], [x(1), y(chart.projectionEnd)]], 2), `${SIGNAL}88`));
+    }
+    box.child(paint(PathBuilder.fill().add_polygon([...pts, [x(chart.now.x), y(0)]], true).build(), `${BEIGE}18`));
+    box.child(paint(line(pts, 3), BEIGE));
+    for (const s of chart.steps) box.child(paint(dot(x(s.x), y(s.y), 3.5), BEIGE));
+    box.child(paint(dot(x(chart.now.x), y(chart.now.y), 6), BEIGE));
+    // Labels: days, goal, now, projection.
+    ["MON", "TUE", "WED", "THU", "FRI"].forEach((d, i) => box.child(div().absolute().left(x(i / 5) + 4).top(H - 16)
+      .font_family(MONO).text_size(10).text_color(t.dim).child(d)));
+    box.child(div().absolute().left(W - 70).top(y(p.goal) - 16).font_family(MONO).text_size(10).text_color(`${SIGNAL}cc`).child(`GOAL ${p.goal}`));
+    box.child(div().absolute().left(Math.min(x(chart.now.x) + 12, W - 70)).top(y(chart.now.y) - 18).text_size(11.5).text_color(t.foreground).child(`now · ${chart.now.y}`));
+    if (chart.projectionEnd > 0 && chart.now.x < 1) {
+      box.child(div().absolute().left(W - 250).top(Math.max(0, y(chart.projectionEnd) - 20)).text_size(11.5).text_color(SIGNAL)
+        .child(`at this rate: ${chart.projectionEnd} by Friday`));
+    }
+    const key = (el, text) => h_flex().gap(7).items_center().child(el).child(div().child(text));
+    return v_flex().gap(10)
+      .child(box)
+      .child(h_flex().gap(22).text_size(11.5).text_color(t.dim)
+        .child(key(div().w(16).h(2).bg(BEIGE), "you"))
+        .child(key(div().w(16).h(2).bg(t.dim), `pace for ${p.goal}`))
+        .child(key(div().w(16).h(2).bg(`${SIGNAL}88`), "projection")));
+  }
+
+  headline(t, p, m) {
     const big = (parts) => h_flex().flex_wrap().text_size(30).font_weight(500).text_color(t.foreground).children(parts);
     const span = (s, color) => div().text_color(color ?? t.foreground).child(s);
-    if (p.toGo === 0) return big([span(`Goal hit. ${p.done} done this week.`, SIGNAL)]);
+    if (m?.state === "goal") return big([span(m.headline, SIGNAL)]);
+    // Ahead or on pace: say so, with the projection in the accent colour.
+    if (m?.state === "ahead") {
+      const i = m.headline.indexOf("On pace for");
+      return big([span(m.headline.slice(0, i)), span(m.headline.slice(i), SIGNAL)]);
+    }
+    if (m?.state === "on") return big([span(m.headline)]);
     if (p.workdaysLeft === 0) return big([span(`${p.done} of ${p.goal} this week. `), span("Rest up.", t.muted)]);
     return big([span(`${p.toGo} to go. That's about\u00a0`), span(`${p.perDayNeeded} a day`, SIGNAL), span(".")]);
-  }
-
-  weekBars(t, p) {
-    const names = ["M", "T", "W", "T", "F"];
-    const top = Math.max(2, ...p.perDay);
-    return v_flex().gap(6)
-      .child(div().text_size(11.5).text_color(t.dim).child("This week"))
-      .child(h_flex().h(60).gap(14).items_end().children(p.perDay.map((n, i) => {
-        const h = Math.max(4, Math.round((52 * n) / top));
-        let bar = div().w(30).h(h).rounded(4).bg(t.raised);
-        if (n > 0) bar = div().w(30).h(h).rounded(4).bg(SIGNAL);
-        if (n === 0 && i === p.todayIndex) bar = div().w(30).h(4).rounded(2).bg(t.input).border_1().border_color(SIGNAL);
-        return v_flex().items_center().gap(4).child(bar)
-          .child(div().font_family(MONO).text_size(10).text_color(i === p.todayIndex ? t.foreground : t.dim).child(names[i]));
-      })));
-  }
-
-  weeksBars(t, p) {
-    return v_flex().gap(6)
-      .child(h_flex().gap(8).child(div().text_size(11.5).text_color(t.dim).child("Last 4 weeks"))
-        .child(div().text_size(11).text_color(SIGNAL).child(`goal ${p.goal}`)))
-      .child(div().relative().h(60).w(220)
-        .child(div().absolute().left(0).top(0).w(220).h(1).bg(`${SIGNAL}66`))
-        .child(h_flex().absolute().left(0).bottom(0).h(56).gap(18).items_end().children(p.weeks.map((n, i) => {
-          const last = i === p.weeks.length - 1;
-          const h = Math.max(4, Math.round((52 * Math.min(n, p.goal)) / p.goal));
-          return v_flex().items_center().gap(4)
-            .child(div().w(36).h(h).rounded(4).bg(last ? SIGNAL : t.input))
-            .child(div().font_family(MONO).text_size(10).text_color(last ? t.foreground : t.dim).child(last ? `${n}+` : String(n)));
-        }))));
   }
 
   winCard(t, w, view) {
@@ -693,7 +781,11 @@ export default class Today extends View {
     return v_flex().id(`win-${w.id}`).flex_1().min_w(0).px(18).pt(16).pb(16).gap(10).rounded(12).bg(t.surface).border_1().border_color(t.border)
       .child(h_flex().gap(6).items_center()
         .child(div().font_family(MONO).text_size(11.5).text_color(t.dim).child(w.id)).child(div().flex_1())
-        .child(chip(w.size ?? "?", quick)).child(chip(`${w.files ?? "?"} file${w.files === 1 ? "" : "s"}`, false)))
+        .child(chip(w.size ?? "?", quick)).child(chip(`${w.files ?? "?"} file${w.files === 1 ? "" : "s"}`, false))
+        .when(!x.spaceId && !this.starting[x.id], (el) => el.child(div().id(`win-dismiss-${w.id}`).flex_none().ml(2).px(5).h(20).rounded(5)
+          .flex().items_center().text_size(13).text_color(t.dim).cursor_pointer()
+          .hover((s) => s.text_color(t.foreground).bg(t.hover)).tooltip("Not interested: show me another (Linear is unchanged)")
+          .on_click((_e, cx) => this.dismissWin(w.id, cx)).child("×"))))
       .child(div().flex_none().w_full().h(44).overflow_hidden().whitespace_normal().text_size(14).font_weight(500).text_color(t.foreground).child(w.title))
       .child(div().flex_none().w_full().h(38).overflow_hidden().whitespace_normal().text_size(12).text_color(t.muted).child(String(w.why ?? "").replace(/`/g, "")))
       .child(div().flex_none().h(4))
@@ -714,28 +806,45 @@ export default class Today extends View {
     const p = progressModel(this.progressData, new Date(), WEEKLY_GOAL);
     const DAYS_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     const today = DAYS_LONG[new Date().getDay()];
-    let top = div().text_size(13).text_color(t.dim).child(this.linear.error ?? "Reading your week from Linear…");
+    let reading = "Reading your pull requests from GitHub…";
+    if (this.progressFailed) reading = "Couldn't read your pull requests. Check that gh is installed and signed in (gh auth status).";
+    let top = div().text_size(13).text_color(t.dim).child(reading);
     if (p) {
       let left = `${p.workdaysLeft} working day${p.workdaysLeft === 1 ? "" : "s"} left`;
       if (p.workdaysLeft === 0) left = "the weekend";
-      let sub = `Your ${p.review} in review would take you to ${p.done + p.review} the moment they merge.`;
-      if (p.review === 0) sub = "Nothing in review yet: the quick wins below are the fastest way up.";
-      top = h_flex().gap(44).items_center()
-        .child(this.ring(t, p, 230))
-        .child(v_flex().flex_1().min_w(0).gap(20)
-          .child(v_flex().gap(6)
+      const m = momentum(p, this.progressData?.completed, Date.now());
+      // The hero: chips + headline, ten slots (done / in review / empty), one summary line, the pace chart.
+      const chart = paceChart(p, this.progressData, Date.now());
+      let summary = "Nothing in review yet: the quick wins below are the fastest way up.";
+      if (p.review > 0) {
+        const after = p.done + p.review;
+        let rest = `${p.goal - after} more from the goal.`;
+        if (after >= p.goal) rest = `that clears ${p.goal}.`;
+        summary = `Merge your ${p.review} in review and you're at ${after}: ${rest}`;
+      }
+      if (m?.state === "goal") summary = m.sub;
+      let best = `Best week ${p.best} · ${Math.max(0, p.best + 1 - p.done)} more beats it`;
+      if (p.done > p.best) best = `New best week (was ${p.best})`;
+      top = v_flex().gap(22)
+        .child(h_flex().items_end()
+          .child(v_flex().flex_1().min_w(0).gap(8)
             .child(div().text_size(12).text_color(t.dim).child(`${today} · ${left}`))
-            .child(this.headline(t, p))
-            .child(div().text_size(14).text_color(t.muted).child(sub)))
-          .child(h_flex().gap(36).items_end()
-            .child(this.weekBars(t, p))
-            .child(this.weeksBars(t, p))
-            .child(v_flex().px(16).py(12).rounded(12).bg(t.surface).border_1().border_color(t.border)
-              .child(div().text_size(11.5).text_color(t.dim).child("Best week"))
-              .child(div().text_size(24).font_weight(600).text_color(t.foreground).child(String(p.best)))
-              .child(div().text_size(11.5).text_color(t.dim).child(p.done > p.best ? "new record" : `beat it: ${Math.max(0, p.best + 1 - p.done)} more`)))));
+            .child(this.headline(t, p, m))
+            .when(Boolean(m?.sub) && m?.state !== "behind" && m?.state !== "goal", (el) => el.child(div().text_size(13.5).text_color(t.muted).child(m.sub))))
+          .child(h_flex().flex_none().gap(8).items_center()
+            .when(m?.state === "ahead", (el) => el.child(div().px(8).h(22).rounded(6).flex().items_center().bg("#3fbf7a22")
+              .text_size(11.5).font_weight(500).text_color("#3fbf7a").child(`▲ ${m.ahead} ahead of pace`)))
+            .when(Boolean(m?.bestStart) && m?.state !== "goal", (el) => el.child(div().px(8).h(22).rounded(6).flex().items_center()
+              .bg(`${SIGNAL}22`).text_size(11.5).font_weight(500).text_color(SIGNAL).child("best start in 8 weeks")))))
+        .child(this.slots(t, chart))
+        .child(h_flex().gap(16).items_center()
+          .child(div().flex_1().min_w(0).text_size(13.5).text_color(t.muted).child(summary))
+          .child(div().flex_none().text_size(12).text_color(t.dim).child(`${best}  ·  last 4 weeks ${p.weeks.join(" · ")}`)))
+        .child(div().h(1).bg(t.border))
+        .child(this.paceChartView(t, p, chart));
     }
-    const wins = this.quickwins?.picks ?? [];
+    const vis = visibleWins(this.quickwins?.picks, (this.dismissedWins ?? []).map((x) => x.id));
+    const wins = vis.shown;
     let when = "";
     if (this.quickwins?.generated_at) {
       const d = new Date(this.quickwins.generated_at);
@@ -755,7 +864,14 @@ export default class Today extends View {
           .when(!this.refreshingWins, (el) => el.child(div().id("wins-refresh").ml(10).text_size(12).text_color(t.muted).cursor_pointer()
             .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.refreshWins(cx)).child("Refresh now"))))
         .when(wins.length === 0, (el) => el.child(div().text_size(13).text_color(t.dim)
-          .child("No picks yet. They arrive at 8:45 am on the next weekday, or press Refresh now.")))
+          .child(vis.allDismissed ? "You've dismissed every pick. Finding more…" : "No picks yet. They arrive at 8:45 am on the next weekday, or press Refresh now.")))
+        // After a dismiss: undo, and how many picks are left behind these.
+        .when(Boolean(this.lastDismissed) || (wins.length > 0 && vis.spares === 0), (el) => el.child(h_flex().gap(10).items_center()
+          .text_size(12).text_color(t.dim)
+          .when(Boolean(this.lastDismissed), (e) => e.child(div().child(`Dismissed ${this.lastDismissed}.`))
+            .child(div().id("wins-undo").text_color(t.muted).cursor_pointer().hover((s) => s.text_color(t.foreground))
+              .on_click((_e, cx) => this.undoDismiss(cx)).child("Undo")))
+          .when(vis.spares === 0 && wins.length > 0, (e) => e.child(div().child(`${this.lastDismissed ? "· " : ""}No more spares: Refresh now finds new picks.`)))))
         .children(rows.map((r) => h_flex().items_stretch().gap(12).children([...r.map((w) => this.winCard(t, w, view)),
           ...Array.from({ length: 3 - r.length }, () => div().flex_1())]))))
       .when(Boolean(p), (el) => el.child(this.doneThisWeek(t, p)));
@@ -947,14 +1063,14 @@ export default class Today extends View {
         .when(timing.waitingMin > 0, (el) => el.child(div().flex_none().text_color(SIGNAL).child(`· waiting on you ${timing.waitingMin}m`))));
   }
 
-  // The tickets behind the week's count (Linear: completed since Monday), newest first.
+  // The pull requests behind the week's count, newest first.
   doneThisWeek(t, p) {
     const items = p.doneThisWeek ?? [];
     return v_flex().gap(12)
       .child(h_flex().gap(8).items_center()
-        .child(div().text_size(15).font_weight(500).text_color(t.foreground).child("Done this week"))
-        .child(div().text_size(12).text_color(t.dim).child(`· ${p.done} of ${p.goal}, completed in Linear since Monday`)))
-      .when(items.length === 0, (el) => el.child(div().text_size(13).text_color(t.dim).child("Nothing completed yet this week.")))
+        .child(div().text_size(15).font_weight(500).text_color(t.foreground).child("Merged this week"))
+        .child(div().text_size(12).text_color(t.dim).child(`· ${p.done} of ${p.goal} pull requests merged since Monday`)))
+      .when(items.length === 0, (el) => el.child(div().text_size(13).text_color(t.dim).child("Nothing merged yet this week.")))
       .when(items.length > 0, (el) => el.child(v_flex().rounded(12).bg(t.surface).border_1().border_color(t.border).overflow_hidden()
         .children(items.map((x, i) => h_flex().id(`done-${x.id}`).gap(14).items_center().px(16).py(10)
           .when(i > 0, (e) => e.border_t_1().border_color(t.border))
@@ -962,8 +1078,9 @@ export default class Today extends View {
           .child(div().flex_none().w(14).text_size(12).text_color("#3fbf7a").child("✓"))
           .child(div().flex_none().w(34).text_size(12).text_color(t.dim).child(x.day))
           .child(div().flex_none().w(84).font_family(MONO).text_size(11.5).text_color(t.muted).child(x.id))
+          .child(div().flex_none().w(84).font_family(MONO).text_size(11.5).text_color(t.muted).child(x.ticket ?? "no ticket"))
           .child(div().flex_1().min_w(0).truncate().text_size(13).text_color(t.foreground).child(x.title ?? ""))
-          .child(div().flex_none().text_size(12).text_color(t.dim).child("Linear ↗"))))));
+          .child(div().flex_none().text_size(12).text_color(t.dim).child("PR ↗"))))));
   }
 
   madeList(t, d) {
