@@ -8,9 +8,8 @@ set -euo pipefail
 
 HC="$HOME/.local/bin/hc"
 APP="$HOME/.local/bin/herdr-app"
-SCRIPTS="$HOME/.claude/skills/duo-workflow/scripts"
+SCRIPTS="${DUO_SCRIPTS:-$HOME/.claude/skills/duo-workflow/scripts}"
 WORK_ROOT="${DUO_WORK_ROOT:-$HOME/Developer/work}"
-NOTES="$HOME/Developer/ticket-notes" # plans (core/platform); the checker can't write here
 BOARDS="${DUO_BOARD_ROOT:-$HOME/.herdr/boards}"
 CHECKER_ROOT="${DUO_CHECKER_ROOT:-$HOME/.herdr/checker}"
 PHASES="intake setup plan build verify review ship merge"
@@ -98,8 +97,10 @@ folder="$WORK_ROOT"
 if [[ ${#worktrees[@]} -eq 1 ]]; then folder="${worktrees[0]}"; fi
 wt_list="${worktrees[*]:-none yet (Phase 2 creates them)}"
 
+# The ticket's notes folder (plan.md, ticket.md, log/); the checker can't write here.
+notes_dir="$("$SCRIPTS/ticket-dir.sh" "$id")"
 plan="none yet"
-if [[ -f "$NOTES/$id plan.md" ]]; then plan="$NOTES/$id plan.md"; fi
+if [[ -f "$notes_dir/plan.md" ]]; then plan="$notes_dir/plan.md"; fi
 for wt in "${worktrees[@]+"${worktrees[@]}"}"; do
   for f in "$wt"/docs/plans/*-"$lower"-*.md; do
     if [[ -f "$f" ]]; then plan="$f"; fi
@@ -156,7 +157,7 @@ fi
 # (scripts/guard.sh): no pushes to main, push only after ChatGPT's push gate, honour a STOP.
 skill="/duo-workflow $id${phase:+ $phase}"
 # A made-up ticket (not in Linear) keeps its text in ticket-notes: point Claude at it.
-if [[ -f "$NOTES/$id ticket.md" ]]; then skill="$skill (not in Linear: the ticket is $NOTES/$id ticket.md)"; fi
+if [[ -f "$notes_dir/ticket.md" ]]; then skill="$skill (not in Linear: the ticket is $notes_dir/ticket.md)"; fi
 made="$(do_app space.new "$(jq -nc --arg n "$id" --arg f "$folder" --arg s "$skill" \
   --arg sid "$session" --arg tk "DUO_TICKET=$id" '{name: $n, folder: $f, tab: $n, argv: ["env", $tk, "claude", "--session-id", $sid, $s], focus: true}')")"
 space="$(jq -r .space <<<"$made")"

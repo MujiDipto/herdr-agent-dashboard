@@ -7,6 +7,8 @@ DUO="${DUO:-$HERE_M/../../../bin/duo}" # the repo copy
 T="$(mktemp -d)"
 export DUO_WORK_ROOT="$T/work"
 export DUO_BOARD_ROOT="$T/boards"
+export DUO_NOTES="$T/notes"
+export DUO_SCRIPTS="$(cd "$HERE_M/../scripts" && pwd)" # the repo copy
 mkdir -p "$DUO_WORK_ROOT"
 trap 'rm -rf "$T"' EXIT
 
@@ -41,6 +43,13 @@ assert_eq "no board files in dry run" "no" "$([[ -e "$DUO_BOARD_ROOT/ACME-12" ]]
 
 out="$(bash "$DUO" ACME-12 verify --dry-run 2>&1)"
 assert_eq "phase passed to skill" "yes" "$(has x '/duo-workflow ACME-12 verify' "$out")"
+
+mkdir -p "$DUO_NOTES/tickets/ACME-12_demo"
+touch "$DUO_NOTES/tickets/ACME-12_demo/plan.md" "$DUO_NOTES/tickets/ACME-12_demo/ticket.md"
+out="$(bash "$DUO" ACME-12 --dry-run 2>&1)"
+assert_eq "plan found in the named notes folder" "yes" "$(has x "Plan: $DUO_NOTES/tickets/ACME-12_demo/plan.md" "$out")"
+assert_eq "made-up ticket's text found there too" "yes" "$(has x "the ticket is $DUO_NOTES/tickets/ACME-12_demo/ticket.md" "$out")"
+rm -r "$DUO_NOTES/tickets/ACME-12_demo"
 
 git init -q "$DUO_WORK_ROOT/core-acme-12"
 out="$(bash "$DUO" ACME-12 --dry-run 2>&1)"

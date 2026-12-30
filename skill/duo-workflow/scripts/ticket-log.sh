@@ -2,20 +2,19 @@
 # The master log for a duo-workflow ticket: everything Claude and ChatGPT did, merged in
 # time order, plus verbatim copies of every source. Rebuilt from scratch on each run.
 #   ticket-log.sh <TICKET-ID>
-# Writes "$DUO_NOTES/<ID> log/log.md" and raw/ (claude/, codex/, board/, reports/).
+# Writes log/log.md in the ticket's notes folder (ticket-dir.sh) and raw/ (claude/, codex/, board/, reports/).
 # Sources: the board folder's sessions (Claude transcripts), codex-sessions ("review|watch <path>"),
 # events.log and reports. Missing sources are skipped; this never fails for them.
 set -euo pipefail
 
 BOARDS="${DUO_BOARD_ROOT:-$HOME/.herdr/boards}"
-NOTES="${DUO_NOTES:-$HOME/Developer/ticket-notes}"
 CAP=4000 # characters per log entry; raw/ keeps everything
 
 [[ $# -eq 1 ]] || { echo "usage: ticket-log.sh <TICKET-ID>" >&2; exit 2; }
 id="$1"
 [[ "$id" =~ ^[A-Z]+-[0-9]+$ ]] || { echo "usage: ticket-log.sh <TICKET-ID>" >&2; exit 2; }
 board="$BOARDS/$id"
-out="$NOTES/$id log"
+out="$("$(dirname "${BASH_SOURCE[0]}")/ticket-dir.sh" "$id")/log"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$out"

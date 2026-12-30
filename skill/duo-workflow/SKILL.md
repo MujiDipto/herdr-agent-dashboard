@@ -92,7 +92,10 @@ don't look for another way: tell the user what was blocked and why.
   its report lands in `reports/` and its verdict on the board.
 - The watch is pinged by the relay after Claude's turns. If it sees a serious problem it stops
   Claude (`board.sh stop`). **Only the user clears a stop** (`board.sh clear-stop <ID>`).
-- Every ChatGPT report is copied to the ticket's notes folder, and `ticket-log.sh <ID>` keeps one
+- The ticket's notes folder is `~/Developer/ticket-notes/tickets/<ID>_<short-name>/` (`DUO_NOTES` changes
+  the root). `scripts/ticket-dir.sh <ID>` prints it; add a short kebab-case name to create it. Keep
+  `plan.md` there when the plan isn't in the repo.
+- Every ChatGPT report is copied to that folder's `reports/`, and `ticket-log.sh <ID>` keeps one
   chronological log of everything Claude and ChatGPT did.
 
 ## The board (what the dashboard shows)

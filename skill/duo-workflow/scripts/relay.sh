@@ -87,7 +87,7 @@ alert_check() {
   if [[ -n "$TICKET" ]]; then DUO_NOTIFY="$NOTIFY" "$REMIND" "$BOARD_DIR" "$TICKET" || log "remind failed"; fi
 }
 
-# The master log (ticket-notes/<ID> log/) is rebuilt every 5 minutes and when Claude ends.
+# The master log (ticket-notes/tickets/<ID>/log/) is rebuilt every 5 minutes and when Claude ends.
 rebuild_log() {
   if [[ -n "$TICKET" ]]; then "$LOG_CMD" "$TICKET" >/dev/null 2>&1 || log "log build failed"; fi
 }
